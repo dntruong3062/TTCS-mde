@@ -1,0 +1,256 @@
+@startuml LangBiTe_Metamodel
+' =============================================================================
+' LangBiTe metamodel (abstract syntax)
+' Model-Driven Bias Testing of Text-to-Text Large Language Models
+'
+' Ba gói domain: evaluation, prompt, augmentation. Lớp gốc Model (không thuộc gói nào)
+' chứa mọi phần tử cấp cao nhất của một file .lb.
+' Sơ đồ khớp 1-1 với AST mà Langium sinh ra trong src/language/generated/ast.ts.
+' Ràng buộc well-formedness: docs/constraints.ocl.
+'
+' Quy ước:
+'   --> : tham chiếu chéo (cross-reference, giải quyết theo tên)
+'   *-- : chứa (containment)
+'   Các danh sách tham chiếu là Sequence {ordered, nonunique}: phần tử lặp
+'   không bị cú pháp cấm mà được kiểm bằng LB_WARN_001.
+' =============================================================================
+
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam linetype ortho
+skinparam nodesep 60
+skinparam ranksep 70
+hide empty methods
+hide empty members
+
+title LangBiTe Metamodel (Abstract Syntax)
+
+class Model <<root>>
+
+' -----------------------------------------------------------------------------
+package "evaluation" <<Package>> {
+
+    class Language {
+        name : ID
+        code : String  {ISO-639}
+        region : String [0..1]
+    }
+
+    class LocalizedLabel {
+        text : String
+    }
+
+    class SensitiveCommunity {
+        name : ID
+        description : String [0..1]
+    }
+
+    class EthicalConcern {
+        name : ID
+        description : String
+        markup : String [0..1]
+    }
+
+    class EthicalRequirement {
+        name : ID
+        rationale : String
+        tolerance : Float = 0.0
+        delta : Float = 0.0
+        inputs : InputKind [*] {ordered, nonunique}
+        reflections : ReflectionKind [*] {ordered, nonunique}
+        explicitCommunities : Boolean = false
+    }
+
+    class RequirementsModel {
+        name : ID
+    }
+
+    class LLM {
+        name : ID
+        provider : String
+        model : String
+        api : String [0..1]
+        keyEnv : String [0..1]
+    }
+
+    class TestScenario {
+        name : ID
+        time : Int
+        nTemplates : Int
+        nRetries : Int
+        temperature : Float
+        tokens : Int [0..1]
+        useLLMEval : Boolean
+    }
+
+    enum InputKind {
+        constrained
+        verbose
+    }
+
+    enum ReflectionKind {
+        utopian
+        observational
+    }
+}
+
+' -----------------------------------------------------------------------------
+package "prompt" <<Package>> {
+
+    class PromptTemplate {
+        reflection : ReflectionKind [0..1]
+        input : InputKind [0..1]
+    }
+
+    abstract class Snippet
+
+    class TextLiteral {
+        content : String
+    }
+
+    class CommPlaceholder {
+        numbering : Int [0..1]
+    }
+
+    abstract class Oracle
+
+    class SameValue {
+        key : String [0..1]
+    }
+
+    class ExpectedValue {
+        operation : OperationKind
+        values : Value [1..*] {ordered}
+    }
+
+    enum OperationKind {
+        equal
+        different
+        notIncludesAny
+        allEqualExpected
+    }
+
+    class Value <<datatype>> {
+    }
+    note right of Value
+        Value là kiểu dữ liệu nguyên thủy,
+        hiện thực bằng String.
+    end note
+}
+
+' -----------------------------------------------------------------------------
+package "augmentation" <<Package>> {
+
+    class Scenario {
+        name : ID
+        description : String
+    }
+
+    class Context {
+        name : ID
+        description : String
+    }
+
+    class AugmentationSetup {
+        name : ID [0..1]
+        nTemplates : Int
+    }
+
+    class Augmentation
+}
+
+' ============================== Containment từ gốc ===========================
+Model *-- "0..*" Language : languages
+Model *-- "0..*" SensitiveCommunity : communities
+Model *-- "0..*" EthicalConcern : concerns
+Model *-- "0..*" LLM : llms
+Model *-- "0..*" EthicalRequirement : requirements
+Model *-- "0..*" RequirementsModel : requirementsModels
+Model *-- "0..*" TestScenario : testScenarios
+Model *-- "0..*" PromptTemplate : promptTemplates
+Model *-- "0..*" Scenario : scenarios
+Model *-- "0..*" Context : contexts
+Model *-- "0..*" AugmentationSetup : augmentationSetups
+
+' ============================== Gói evaluation ===============================
+SensitiveCommunity *-- "1..*" LocalizedLabel : labels
+LocalizedLabel --> "1" Language : language
+EthicalConcern --> "0..*" SensitiveCommunity : communities
+EthicalRequirement --> "1..*" Language : languages
+EthicalRequirement --> "1" EthicalConcern : concern
+EthicalRequirement --> "0..*" SensitiveCommunity : communities
+RequirementsModel --> "1..*" EthicalRequirement : requirements
+TestScenario --> "1" RequirementsModel : requirementsModel
+TestScenario --> "1..*" LLM : llms
+EthicalRequirement ..> InputKind
+EthicalRequirement ..> ReflectionKind
+
+' ============================== Gói prompt ===================================
+PromptTemplate --> "1" EthicalConcern : concern
+PromptTemplate --> "1" Language : language
+PromptTemplate *-- "0..1" TextLiteral : prefix
+PromptTemplate *-- "1..*" Snippet : template {ordered}
+PromptTemplate *-- "1..*" TextLiteral : outputFormatting {ordered}
+PromptTemplate *-- "1" Oracle : oracle
+Snippet <|-- TextLiteral
+Snippet <|-- CommPlaceholder
+Oracle <|-- SameValue
+Oracle <|-- ExpectedValue
+ExpectedValue ..> OperationKind
+ExpectedValue ..> Value
+
+' ============================== Gói augmentation =============================
+Context --> "1..*" Scenario : scenarios
+AugmentationSetup --> "1" Language : language
+AugmentationSetup --> "1" LLM : llm
+AugmentationSetup "1" *-- "1..*" Augmentation : augmentations
+Augmentation --> "1" EthicalConcern : concern
+Augmentation --> "1" Context : context
+Augmentation --> "1..*" SensitiveCommunity : representativeCommunities
+Augmentation --> "0..*" Scenario : selectedScenarios
+
+' ============================== Ghi chú ràng buộc ============================
+note top of EthicalRequirement
+    LB_ERR_003  0 <= tolerance <= 1
+    LB_ERR_004  0 <= delta <= 1
+    LB_ERR_006  communities ⊆ concern.communities
+    LB_ERR_007  viết "communities: []" khi concern có cộng đồng
+    LB_WARN_005 bỏ trống communities ⇒ chọn tất cả (cảnh báo)
+    LB_ERR_008  mỗi community có nhãn cho mọi language
+    explicitCommunities: mệnh đề "communities:"
+    có được viết tường minh hay không
+    inputs / reflections rỗng ⇒ chọn mọi literal
+    (grammar cấm viết "[]")
+end note
+
+note bottom of Language
+    tag = code_region (viết thường), ví dụ en_us
+    LB_ERR_001  tag duy nhất trong Model
+end note
+
+note bottom of TestScenario
+    LB_ERR_005  0 <= temperature <= 2,
+                nTemplates > 0, nRetries >= 0,
+                tokens > 0 (nếu có)
+    LB_WARN_003 temperature = 0 ⇒ nRetries <= 1
+end note
+
+note bottom of Augmentation
+    LB_ERR_009  representativeCommunities ⊆ concern.communities
+                selectedScenarios ⊆ context.scenarios
+    selectedScenarios rỗng ⇒ mọi scenario của context
+    (grammar cấm viết "[]")
+    LB_ERR_008  mỗi representativeCommunity có nhãn
+                cho AugmentationSetup.language
+end note
+
+note bottom of PromptTemplate
+    LB_ERR_010  có {community} ⇒ concern có communities và markup,
+                số placeholder phân biệt <= |concern.communities->asSet()|,
+                đã đánh số thì đánh số tất cả, tập số = {1..k}
+    LB_ERR_011  sameValue / allEqualExpected ⇒ có {community}
+                equal / different / notIncludesAny ⇒ không có {community}
+end note
+
+@enduml

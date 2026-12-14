@@ -1,0 +1,71 @@
+{
+  "name": "langbite",
+  "scopeName": "source.langbite",
+  "fileTypes": [
+    ".lb"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "name": "keyword.control.langbite",
+      "match": "\\b(False|True|allEqualExpected|api|augmentation|augmentationSetup|augmentations|communities|community|concern|constrained|context|delta|different|equal|ethicalConcern|ethicalRequirement|expectedValue|false|input|inputs|keyEnv|language|languages|llm|llms|model|nRetries|nTemplates|name|notIncludesAny|observational|oracle|outputFormatting|prefix|promptTemplate|provider|rationale|reflection|reflections|representativeCommunities|requirements|requirementsModel|sameValue|scenario|selectedScenarios|sensitiveCommunity|temperature|template|testScenario|time|tokens|tolerance|true|useLLMEval|utopian|verbose)\\b"
+    },
+    {
+      "name": "string.quoted.double.langbite",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "include": "#string-character-escape"
+        }
+      ]
+    },
+    {
+      "name": "string.quoted.single.langbite",
+      "begin": "'",
+      "end": "'",
+      "patterns": [
+        {
+          "include": "#string-character-escape"
+        }
+      ]
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.langbite",
+          "begin": "/\\*",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.langbite"
+            }
+          },
+          "end": "\\*/",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.langbite"
+            }
+          }
+        },
+        {
+          "begin": "//",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.whitespace.comment.leading.langbite"
+            }
+          },
+          "end": "(?=$)",
+          "name": "comment.line.langbite"
+        }
+      ]
+    },
+    "string-character-escape": {
+      "name": "constant.character.escape.langbite",
+      "match": "\\\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\}|[0-2][0-7]{0,2}|3[0-6][0-7]?|37[0-7]?|[4-7][0-7]?|.|$)"
+    }
+  }
+}

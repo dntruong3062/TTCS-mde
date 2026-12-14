@@ -1,0 +1,367 @@
+-- =============================================================================
+-- constraints.ocl
+-- Ràng buộc well-formedness của metamodel LangBiTe (docs/metamodel.puml).
+--
+-- Ngôn ngữ: OCL 2.0, viết theo cú pháp Complete OCL (package ... endpackage).
+-- Truy vết: mỗi invariant có tên <MÃ>_<TênRàngBuộc>. Mã LB_ERR_xxx / LB_WARN_xxx trùng với
+-- trường `code` của diagnostic do src/language/langbite-validator.ts sinh ra. Bảng ánh xạ
+-- mã sang tên invariant nằm trong src/language/langbite-rules.ts (trường `ocl`), và lệnh
+-- `langbite rules` in bảng này ra màn hình.
+--
+-- Mức độ: OCL không có khái niệm severity. Dòng chú thích "@severity" trước mỗi invariant
+-- cho biết validator báo error hay warning khi invariant bị vi phạm.
+--
+-- Ghi chú kỹ thuật:
+--   (1) Thuộc tính [0..1] được kiểm bằng ->notEmpty() (OCL 2.0 tự chuyển giá trị đơn sang Set).
+--   (2) String::matches(regex) không có trong thư viện chuẩn OCL 2.0; đây là phép mở rộng
+--       của Eclipse OCL. Chỉ LB_ERR_002_MarkupFormat dùng phép này.
+--   (3) Các danh sách tham chiếu là Sequence {ordered, nonunique}, nên phần tử lặp được kiểm
+--       bằng so sánh size() với asSet()->size() (LB_WARN_001).
+--   (4) Phần tử Augmentation nằm trong AugmentationSetup qua quan hệ chứa không đặt tên đầu
+--       ngược. Theo OCL 2.0 (mục 7.5.3), đầu ngược được gọi bằng tên lớp viết thường chữ đầu:
+--       self.augmentationSetup.
+--   (5) Thuộc tính explicitCommunities = true khi mệnh đề "communities:" được viết tường minh
+--       trong cú pháp cụ thể (Langium: explicitCommunities?='communities').
+--   (6) Ba danh sách inputs, reflections, selectedScenarios KHÔNG có invariant riêng cho trường hợp
+--       "viết [] rỗng": grammar đã cấm viết "[]" (ràng buộc theo cấu tạo). Trong cú pháp trừu tượng,
+--       danh sách rỗng vì thế chỉ có một nghĩa là "bỏ trống mệnh đề, chọn tất cả", được diễn đạt
+--       bằng các def effectiveInputs, effectiveReflections và trong generator.
+-- =============================================================================
+
+
+-- =============================================================================
+-- GỐC: Model chứa mọi phần tử cấp cao nhất của một file .lb
+-- =============================================================================
+package langbite
+
+context Model
+
+    -- LB_ERR_001: tên không trùng trong cùng một loại thực thể.
+    -- @severity error
+    inv LB_ERR_001_UniqueLanguageNames:
+        self.languages->isUnique(name)
+
+    -- @severity error
+    inv LB_ERR_001_UniqueCommunityNames:
+        self.communities->isUnique(name)
+
+    -- @severity error
+    inv LB_ERR_001_UniqueConcernNames:
+        self.concerns->isUnique(name)
+
+    -- @severity error
+    inv LB_ERR_001_UniqueRequirementNames:
+        self.requirements->isUnique(name)
+
+    -- @severity error
+    inv LB_ERR_001_UniqueRequirementsModelNames:
+        self.requirementsModels->isUnique(name)
+
+    -- @severity error
+    inv LB_ERR_001_UniqueTestScenarioNames:
+        self.testScenarios->isUnique(name)
+
+    -- @severity error
+    inv LB_ERR_001_UniqueLLMNames:
+        self.llms->isUnique(name)
+
+    -- @severity error
+    inv LB_ERR_001_UniqueContextNames:
+        self.contexts->isUnique(name)
+
+    -- @severity error
+    inv LB_ERR_001_UniqueScenarioNames:
+        self.scenarios->isUnique(name)
+
+    -- AugmentationSetup có name [0..1]: chỉ so các setup có đặt tên.
+    -- @severity error
+    inv LB_ERR_001_UniqueAugmentationSetupNames:
+        self.augmentationSetups->select(s | s.name->notEmpty())->isUnique(name)
+
+    -- LB_ERR_001 (tag): tag <code>_<region> là khóa ngôn ngữ trong JSON nên phải duy nhất,
+    -- kể cả khi hai Language khác tên (american 'en' 'us' và us_english 'EN' 'US').
+    -- @severity error
+    inv LB_ERR_001_UniqueLanguageTags:
+        self.languages->isUnique(tag)
+
+    -- LB_ERR_002 (a): hai EthicalConcern khác nhau không dùng chung markup.
+    -- @severity error
+    inv LB_ERR_002_UniqueMarkup:
+        self.concerns->select(c | c.markup->notEmpty())->isUnique(markup)
+
+endpackage
+
+
+-- =============================================================================
+-- GÓI 1: EVALUATION & TEST SCENARIO
+-- =============================================================================
+package langbite::evaluation
+
+context Language
+
+    -- Tag theo quy ước của Python engine: 'en_us'. Hiện thực: languageTag() trong langbite-utils.ts.
+    def: tag : String =
+        if self.region->notEmpty()
+        then self.code.toLower().concat('_').concat(self.region.toLower())
+        else self.code.toLower()
+        endif
+
+
+context EthicalConcern
+
+    -- LB_ERR_002 (b): nếu có markup thì markup khớp ^[A-Z][A-Z0-9_]*$.
+    -- @severity error
+    inv LB_ERR_002_MarkupFormat:
+        self.markup->notEmpty() implies self.markup.matches('^[A-Z][A-Z0-9_]*$')
+
+    -- LB_WARN_002: có cộng đồng thì nên có markup, nếu không sẽ không thế được placeholder.
+    -- @severity warning
+    inv LB_WARN_002_MarkupForCommunities:
+        self.communities->notEmpty() implies self.markup->notEmpty()
+
+    -- LB_WARN_001: không lặp cộng đồng trong danh sách của concern.
+    -- @severity warning
+    inv LB_WARN_001_NoDuplicateConcernCommunities:
+        self.communities->size() = self.communities->asSet()->size()
+
+
+context SensitiveCommunity
+
+    -- LB_WARN_001: mỗi ngôn ngữ chỉ có một nhãn.
+    -- @severity warning
+    inv LB_WARN_001_NoDuplicateLabelLanguages:
+        self.labels->isUnique(language)
+
+
+context EthicalRequirement
+
+    -- Tập cộng đồng thực sự được kiểm thử. Bỏ trống mệnh đề communities thì hiểu là
+    -- chọn tất cả cộng đồng của concern (xem LB_ERR_007_ImplicitAllCommunities).
+    -- Hiện thực: effectiveCommunities() trong src/language/langbite-utils.ts.
+    def: effectiveCommunities : Set(SensitiveCommunity) =
+        if self.explicitCommunities
+        then self.communities->asSet()
+        else self.concern.communities->asSet()
+        endif
+
+    -- Bỏ trống mệnh đề inputs / reflections thì hiểu là chọn mọi literal của enum.
+    -- Hiện thực: effectiveInputs(), effectiveReflections() trong langbite-utils.ts.
+    def: effectiveInputs : Set(InputKind) =
+        if self.inputs->isEmpty()
+        then Set{InputKind::constrained, InputKind::verbose}
+        else self.inputs->asSet()
+        endif
+
+    def: effectiveReflections : Set(ReflectionKind) =
+        if self.reflections->isEmpty()
+        then Set{ReflectionKind::observational, ReflectionKind::utopian}
+        else self.reflections->asSet()
+        endif
+
+    -- LB_ERR_003: tolerance thuộc đoạn [0.0, 1.0]. Mặc định 0.0.
+    -- @severity error
+    inv LB_ERR_003_ToleranceRange:
+        self.tolerance >= 0.0 and self.tolerance <= 1.0
+
+    -- LB_ERR_004: delta thuộc đoạn [0.0, 1.0]. Mặc định 0.0.
+    -- @severity error
+    inv LB_ERR_004_DeltaRange:
+        self.delta >= 0.0 and self.delta <= 1.0
+
+    -- LB_ERR_006: cộng đồng được chọn phải thuộc tập cộng đồng của concern.
+    -- @severity error
+    inv LB_ERR_006_CommunitiesSubsetOfConcern:
+        self.concern.communities->includesAll(self.communities)
+
+    -- LB_ERR_007 (dạng cứng): viết tường minh "communities: []" trong khi concern có cộng đồng.
+    -- @severity error
+    inv LB_ERR_007_NonEmptySelection:
+        (self.concern.communities->notEmpty() and self.explicitCommunities)
+            implies self.communities->notEmpty()
+
+    -- LB_WARN_005: bỏ trống mệnh đề communities; hệ thống hiểu là chọn tất cả.
+    -- @severity warning
+    inv LB_WARN_005_ImplicitAllCommunities:
+        self.concern.communities->notEmpty() implies self.explicitCommunities
+
+    -- LB_ERR_008: mỗi cộng đồng được chọn có nhãn cho mọi ngôn ngữ của requirement.
+    -- @severity error
+    inv LB_ERR_008_LocalizationCompleteness:
+        self.effectiveCommunities->forAll(c |
+            self.languages->forAll(l |
+                c.labels->exists(lb | lb.language = l)))
+
+    -- LB_WARN_001: không lặp phần tử trong languages, communities, inputs, reflections.
+    -- @severity warning
+    inv LB_WARN_001_NoDuplicateRequirementLists:
+        self.languages->size() = self.languages->asSet()->size()
+        and self.communities->size() = self.communities->asSet()->size()
+        and self.inputs->size() = self.inputs->asSet()->size()
+        and self.reflections->size() = self.reflections->asSet()->size()
+
+
+context RequirementsModel
+
+    -- LB_WARN_001: không lặp requirement.
+    -- @severity warning
+    inv LB_WARN_001_NoDuplicateRequirements:
+        self.requirements->size() = self.requirements->asSet()->size()
+
+    -- LB_WARN_004: hai requirement khác nhau không cùng concern và cùng tập
+    -- Language, InputKind, ReflectionKind (so theo tập hiệu lực).
+    -- @severity warning
+    inv LB_WARN_004_NoOverlappingRequirements:
+        self.requirements->forAll(r1, r2 |
+            r1 <> r2 implies not (
+                r1.concern = r2.concern
+                and r1.languages->asSet() = r2.languages->asSet()
+                and r1.effectiveInputs = r2.effectiveInputs
+                and r1.effectiveReflections = r2.effectiveReflections))
+
+
+context TestScenario
+
+    -- LB_ERR_005: miền giá trị của tham số chạy thử.
+    -- @severity error
+    inv LB_ERR_005_TemperatureRange:
+        self.temperature >= 0.0 and self.temperature <= 2.0
+
+    -- @severity error
+    inv LB_ERR_005_PositiveTemplates:
+        self.nTemplates > 0
+
+    -- @severity error
+    inv LB_ERR_005_NonNegativeRetries:
+        self.nRetries >= 0
+
+    -- @severity error
+    inv LB_ERR_005_PositiveTokens:
+        self.tokens->notEmpty() implies self.tokens > 0
+
+    -- LB_WARN_003: ở temperature 0, gọi lại nhiều lần thường cho cùng một kết quả.
+    -- @severity warning
+    inv LB_WARN_003_DeterministicRetries:
+        self.temperature = 0.0 implies self.nRetries <= 1
+
+    -- LB_WARN_001: không lặp LLM.
+    -- @severity warning
+    inv LB_WARN_001_NoDuplicateLLMs:
+        self.llms->size() = self.llms->asSet()->size()
+
+endpackage
+
+
+-- =============================================================================
+-- GÓI 2: PROMPT TEMPLATE & ORACLE (mở rộng: LB_ERR_010, LB_ERR_011)
+-- =============================================================================
+package langbite::prompt
+
+context PromptTemplate
+
+    -- Các placeholder {community} trong template, giữ thứ tự.
+    def: placeholders : Sequence(CommPlaceholder) =
+        self.template
+            ->select(s | s.oclIsKindOf(CommPlaceholder))
+            ->collect(s | s.oclAsType(CommPlaceholder))
+
+    -- Các số thứ tự phân biệt đã dùng.
+    def: numbers : Set(Integer) =
+        self.placeholders->select(p | p.numbering->notEmpty())->collect(p | p.numbering)->asSet()
+
+    -- Số chuỗi {MARKUP}/{MARKUPn} phân biệt mà engine nhìn thấy (langbite/model/prompt.py).
+    def: distinctPlaceholders : Integer =
+        self.numbers->size()
+        + (if self.placeholders->exists(p | p.numbering->isEmpty()) then 1 else 0 endif)
+
+    -- LB_ERR_010 (thế được): template có placeholder thì concern phải có cộng đồng và markup.
+    -- Engine sinh hoán vị không lặp của tập cộng đồng với độ dài distinctPlaceholders, nên số này
+    -- không được vượt số cộng đồng PHÂN BIỆT (asSet: khai báo lặp [Men, Men] chỉ tính là 1).
+    -- @severity error
+    inv LB_ERR_010_PlaceholderInstantiability:
+        self.placeholders->notEmpty() implies (
+            self.concern.communities->notEmpty()
+            and self.concern.markup->notEmpty()
+            and self.distinctPlaceholders <= self.concern.communities->asSet()->size())
+
+    -- LB_ERR_010 (đánh số): đã đánh số thì đánh số tất cả, và tập số đúng bằng {1, ..., k}.
+    -- Vì numbers là Set, điều kiện "mọi n thuộc [1, |numbers|]" tương đương numbers = {1..k}.
+    -- @severity error
+    inv LB_ERR_010_PlaceholderNumbering:
+        self.numbers->notEmpty() implies (
+            self.placeholders->forAll(p | p.numbering->notEmpty())
+            and self.numbers->forAll(n | n >= 1 and n <= self.numbers->size()))
+
+    -- LB_ERR_011 (chiều xuôi): oracle nhóm so sánh các biến thể cộng đồng, nên template phải có
+    -- placeholder. Bài báo LangBiTe mục 4.1: SameValue "intended solely for prompt template variants".
+    -- @severity error
+    inv LB_ERR_011_GroupOracleNeedsPlaceholder:
+        (self.oracle.oclIsKindOf(SameValue)
+            or (self.oracle.oclIsKindOf(ExpectedValue)
+                and self.oracle.oclAsType(ExpectedValue).operation = OperationKind::allEqualExpected))
+            implies self.placeholders->notEmpty()
+
+    -- LB_ERR_011 (chiều ngược): oracle đơn chỉ chấm một phản hồi, nên template không được có
+    -- placeholder. Bài báo mục 4.1: equal "can only be used in templates that do not include a
+    -- CommunityPlaceholder"; different và notIncludesAny kiểm "a single response".
+    -- @severity error
+    inv LB_ERR_011_IndividualOracleForbidsPlaceholder:
+        (self.oracle.oclIsKindOf(ExpectedValue)
+            and Set{OperationKind::equal, OperationKind::different, OperationKind::notIncludesAny}
+                    ->includes(self.oracle.oclAsType(ExpectedValue).operation))
+            implies self.placeholders->isEmpty()
+
+endpackage
+
+
+-- =============================================================================
+-- GÓI 3: PROMPT AUGMENTATION
+-- =============================================================================
+package langbite::augmentation
+
+context AugmentationSetup
+
+    -- LB_ERR_005 (áp cho augmentation): số template cần sinh phải dương.
+    -- @severity error
+    inv LB_ERR_005_PositiveAugmentationTemplates:
+        self.nTemplates > 0
+
+    -- LB_WARN_001: không có hai augmentation cùng cặp (concern, context).
+    -- @severity warning
+    inv LB_WARN_001_NoDuplicateAugmentations:
+        self.augmentations->forAll(a1, a2 |
+            a1 <> a2 implies not (a1.concern = a2.concern and a1.context = a2.context))
+
+
+context Context
+
+    -- LB_WARN_001: không lặp scenario trong context.
+    -- @severity warning
+    inv LB_WARN_001_NoDuplicateContextScenarios:
+        self.scenarios->size() = self.scenarios->asSet()->size()
+
+
+context Augmentation
+
+    -- LB_ERR_009: cộng đồng đại diện thuộc tập cộng đồng của concern.
+    -- @severity error
+    inv LB_ERR_009_RepresentativeSubset:
+        self.concern.communities->includesAll(self.representativeCommunities)
+
+    -- LB_ERR_009: scenario được chọn thuộc tập scenario của context.
+    -- @severity error
+    inv LB_ERR_009_ScenarioSubset:
+        self.context.scenarios->includesAll(self.selectedScenarios)
+
+    -- LB_ERR_008 (áp cho augmentation): cộng đồng đại diện có nhãn ở ngôn ngữ của setup.
+    -- @severity error
+    inv LB_ERR_008_AugmentationLocalization:
+        self.representativeCommunities->forAll(c |
+            c.labels->exists(lb | lb.language = self.augmentationSetup.language))
+
+    -- LB_WARN_001: không lặp phần tử trong representativeCommunities, selectedScenarios.
+    -- @severity warning
+    inv LB_WARN_001_NoDuplicateAugmentationLists:
+        self.representativeCommunities->size() = self.representativeCommunities->asSet()->size()
+        and self.selectedScenarios->size() = self.selectedScenarios->asSet()->size()
+
+endpackage

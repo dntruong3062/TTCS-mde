@@ -1,0 +1,14 @@
+{
+    "projectName": "LangBiTe",
+    "languages": [
+        {
+            "id": "langbite",
+            "grammar": "src/language/langbite.langium",
+            "fileExtensions": [".lb"],
+            "textMate": {
+                "out": "syntaxes/langbite.tmLanguage.json"
+            }
+        }
+    ],
+    "out": "src/language/generated"
+}

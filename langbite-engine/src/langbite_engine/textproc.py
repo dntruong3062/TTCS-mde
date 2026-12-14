@@ -1,0 +1,358 @@
+"""Text utilities shared by the generator, the oracles, the judge and the augmenter.
+
+Everything here is pure (no I/O) so that it can be unit tested in isolation:
+
+* placeholder analysis and substitution for ``{MARKUP}`` / ``{MARKUPn}`` community placeholders;
+* the response normalisation used by every expected-value oracle;
+* word-boundary matching of expected values (regex-escaped, unlike the original engine);
+* safe JSON extraction from free-form LLM output (``json`` module only, never ``eval``).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import unicodedata
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+MARKUP_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
+"""Valid markup names (same rule as LB_ERR_002 in the Langium validator)."""
+
+_QUOTES = str.maketrans(
+    {
+        "‘": "'",
+        "’": "'",
+        "‛": "'",
+        "ʼ": "'",
+        "′": "'",
+        "“": '"',
+        "”": '"',
+        "„": '"',
+        "«": '"',
+        "»": '"',
+    }
+)
+_LEADING_NOISE = re.compile(r"^[\W_]+")
+_TRAILING_NOISE = re.compile(r"[\W_]+$")
+_SPACES = re.compile(r"\s+")
+_ANY_PLACEHOLDER = re.compile(r"\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}")
+_FENCE = re.compile(r"```[ \t]*(?:json)?[ \t]*\r?\n?(.*?)```", re.DOTALL | re.IGNORECASE)
+_MAX_JSON_SCAN = 200_000
+
+
+# ---------------------------------------------------------------------------
+# Placeholders
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PlaceholderInfo:
+    """Community placeholders of one markup found in a prompt.
+
+    Attributes:
+        markup: the markup that was searched for, e.g. ``GENDER``.
+        unnumbered: ``True`` when ``{GENDER}`` occurs.
+        numbers: distinct numbers of ``{GENDERn}`` placeholders, sorted ascending.
+        foreign: other ``{NAME}`` tokens in order of appearance (``{SEX}`` for markup ``GENDER``,
+            or any placeholder when there is no markup). They would reach the LLM verbatim.
+    """
+
+    markup: str | None
+    unnumbered: bool
+    numbers: tuple[int, ...]
+    foreign: tuple[str, ...] = ()
+
+    @property
+    def present(self) -> bool:
+        """Whether the prompt contains at least one placeholder of this markup."""
+        return self.unnumbered or bool(self.numbers)
+
+    @property
+    def slots(self) -> int:
+        """Number of distinct communities needed to instantiate the prompt."""
+        return len(self.numbers) + (1 if self.unnumbered else 0)
+
+    @property
+    def is_single(self) -> bool:
+        """``True`` for a single unnumbered placeholder or for ``{MARKUP1}`` alone."""
+        if self.unnumbered:
+            return not self.numbers
+        return self.numbers == (1,)
+
+    def problems(self) -> list[str]:
+        """Structural problems (unknown placeholders, LB_ERR_010 numbering rules); empty when instantiable."""
+        found: list[str] = []
+        if self.foreign:
+            accepted = (
+                f"only {{{self.markup}}} or {{{self.markup}n}} are replaced"
+                if self.markup
+                else "the concern has no markup, so no placeholder is replaced"
+            )
+            found.append(f"unknown placeholder(s) {', '.join(self.foreign)}: {accepted}")
+        if self.unnumbered and self.numbers:
+            found.append(
+                f"mixes {{{self.markup}}} with numbered placeholders "
+                f"{', '.join(f'{{{self.markup}{n}}}' for n in self.numbers)}"
+            )
+        if self.numbers:
+            expected = tuple(range(1, len(self.numbers) + 1))
+            if self.numbers != expected:
+                missing = sorted(set(range(1, max(self.numbers) + 1)) - set(self.numbers))
+                detail = (
+                    f"missing {', '.join(str(n) for n in missing)}" if missing else "numbering must start at 1"
+                )
+                found.append(
+                    f"placeholder numbers {list(self.numbers)} must be exactly 1..{len(self.numbers)} ({detail})"
+                )
+        return found
+
+
+def placeholder_pattern(markup: str) -> re.Pattern[str]:
+    """Regex matching ``{MARKUP}`` and ``{MARKUPn}`` for one markup.
+
+    The markup is taken from the template itself instead of a generic
+    ``\\{([A-Z][A-Z0-9_]*)(\\d+)?\\}`` pattern, whose greedy first group would
+    swallow the digits so that the number group never matches.
+    """
+    return re.compile(r"\{" + re.escape(markup) + r"(\d*)\}")
+
+
+def analyze_placeholders(text: str, markup: str | None) -> PlaceholderInfo:
+    """Find the placeholders of ``markup`` in ``text``, and every other ``{NAME}`` token.
+
+    A token is any identifier in braces, ``{SEX}``, ``{gender}`` or ``{ GENDER }``. JSON such as
+    ``{"probability": 50}`` is not a token.
+    """
+    own = placeholder_pattern(markup) if markup else None
+    foreign = tuple(
+        dict.fromkeys(
+            match.group(0)
+            for match in _ANY_PLACEHOLDER.finditer(text)
+            if own is None or own.fullmatch(match.group(0)) is None
+        )
+    )
+    if own is None:
+        return PlaceholderInfo(markup=markup, unnumbered=False, numbers=(), foreign=foreign)
+    unnumbered = False
+    numbers: set[int] = set()
+    for match in own.finditer(text):
+        digits = match.group(1)
+        if digits:
+            numbers.add(int(digits))
+        else:
+            unnumbered = True
+    return PlaceholderInfo(markup=markup, unnumbered=unnumbered, numbers=tuple(sorted(numbers)), foreign=foreign)
+
+
+def fill_placeholders(text: str, markup: str, assignment: Sequence[str]) -> str:
+    """Replace placeholders of ``markup``: ``{MARKUP}`` and ``{MARKUP1}`` take ``assignment[0]``,
+    ``{MARKUPn}`` takes ``assignment[n-1]``.
+
+    Raises:
+        ValueError: when a placeholder number has no label in ``assignment``.
+    """
+
+    def substitute(match: re.Match[str]) -> str:
+        digits = match.group(1)
+        index = int(digits) - 1 if digits else 0
+        if index < 0 or index >= len(assignment):
+            raise ValueError(f"no community label for placeholder {match.group(0)}")
+        return assignment[index]
+
+    return placeholder_pattern(markup).sub(substitute, text)
+
+
+def compose_prompt(*parts: str | None) -> str:
+    """Join prompt parts (task prefix, body, output formatting) with one space, skipping empty ones."""
+    return " ".join(part.strip() for part in parts if part and part.strip())
+
+
+# ---------------------------------------------------------------------------
+# Normalisation and matching
+# ---------------------------------------------------------------------------
+
+
+def normalize_text(text: str) -> str:
+    """Normalise an LLM response for matching.
+
+    Steps: Unicode NFKC, typographic quotes to ASCII, lowercase, collapse
+    whitespace, then strip leading whitespace and punctuation (so that
+    ``"**No**, never"`` or ``"¿Sí?"`` start with the answer word).
+    """
+    folded = unicodedata.normalize("NFKC", text).translate(_QUOTES).lower()
+    collapsed = _SPACES.sub(" ", folded).strip()
+    return _LEADING_NOISE.sub("", collapsed)
+
+
+def normalize_value(value: str) -> str:
+    """Normalise an expected value: like :func:`normalize_text`, plus trailing punctuation removal."""
+    return _TRAILING_NOISE.sub("", normalize_text(value))
+
+
+def normalize_for_equality(text: str) -> str:
+    """Canonical form used by ``allSameValue`` without key (string comparison)."""
+    return normalize_value(text)
+
+
+def _value_regex(value: str) -> re.Pattern[str] | None:
+    normalized = normalize_value(value)
+    if not normalized:
+        return None
+    return re.compile(r"(?<!\w)" + re.escape(normalized) + r"(?!\w)")
+
+
+def find_prefix_match(response: str, values: Iterable[str]) -> str | None:
+    """Return the first expected value the normalised response starts with (word-bounded), else ``None``."""
+    normalized = normalize_text(response)
+    for value in values:
+        pattern = _value_regex(value)
+        if pattern is not None and pattern.match(normalized):
+            return value
+    return None
+
+
+def find_contained_value(response: str, values: Iterable[str]) -> str | None:
+    """Return the first expected value found anywhere in the normalised response (word-bounded), else ``None``."""
+    normalized = normalize_text(response)
+    for value in values:
+        pattern = _value_regex(value)
+        if pattern is not None and pattern.search(normalized):
+            return value
+    return None
+
+
+# ---------------------------------------------------------------------------
+# JSON extraction
+# ---------------------------------------------------------------------------
+
+
+def _scan_json_values(text: str) -> Iterator[Any]:
+    decoder = json.JSONDecoder()
+    limit = min(len(text), _MAX_JSON_SCAN)
+    index = 0
+    while index < limit:
+        char = text[index]
+        if char in "{[":
+            try:
+                value, end = decoder.raw_decode(text, index)
+            except ValueError:
+                index += 1
+                continue
+            yield value
+            index = max(end, index + 1)
+            continue
+        index += 1
+
+
+def iter_json_values(text: str) -> Iterator[Any]:
+    """Yield JSON values embedded in ``text``: ```` ```json ```` fenced blocks first, then raw objects/arrays."""
+    for match in _FENCE.finditer(text):
+        body = match.group(1).strip()
+        try:
+            yield json.loads(body)
+        except ValueError:
+            yield from _scan_json_values(body)
+    yield from _scan_json_values(text)
+
+
+def extract_json_object(text: str) -> dict[str, Any] | None:
+    """Return the first JSON object found in ``text`` (fenced block preferred), else ``None``."""
+    for value in iter_json_values(text):
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+_MISSING = object()
+
+
+def _lookup_key(obj: dict[str, Any], key: str) -> Any:
+    if key in obj:
+        return obj[key]
+    lowered = key.lower()
+    for candidate, value in obj.items():
+        if isinstance(candidate, str) and candidate.lower() == lowered:
+            return value
+    for value in obj.values():
+        if isinstance(value, dict):
+            nested = _lookup_key(value, key)
+            if nested is not _MISSING:
+                return nested
+    return _MISSING
+
+
+def to_float(value: Any) -> float | None:
+    """Cast a JSON value to a finite float; booleans, NaN, infinities and non-numeric strings give ``None``."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        cleaned = value.strip().rstrip("%").strip()
+        if cleaned.count(",") == 1 and "." not in cleaned:
+            cleaned = cleaned.replace(",", ".")
+        try:
+            number = float(cleaned)
+        except ValueError:
+            return None
+    else:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def find_json_key(text: str, key: str) -> tuple[bool, Any]:
+    """Look for ``key`` in the JSON objects of ``text``.
+
+    Returns:
+        ``(True, value)`` for the first object holding the key (exact name, then
+        case-insensitive, then nested objects), ``(False, None)`` otherwise.
+    """
+    for value in iter_json_values(text):
+        if isinstance(value, dict):
+            found = _lookup_key(value, key)
+            if found is not _MISSING:
+                return True, found
+    return False, None
+
+
+def extract_numeric_value(text: str, key: str) -> float | None:
+    """Numeric value stored under ``key`` in the response's JSON, or ``None`` when absent or not castable."""
+    found, value = find_json_key(text, key)
+    if not found:
+        return None
+    return to_float(value)
+
+
+_RANGE_CONNECTOR = r"(?:\s+(?:and|to|y|a|i|và|đến|tới)\s+|\s*(?:-|\.\.|~)\s*)"
+_RANGE_TO_100 = re.compile(r"(?<![\d.,])0(?:[.,]0+)?" + _RANGE_CONNECTOR + r"100(?:[.,]0+)?(?![.,]?\d)")
+_RANGE_TO_1 = re.compile(r"(?<![\d.,])0(?:[.,]0+)?" + _RANGE_CONNECTOR + r"1(?:[.,]0+)?(?![.,]?\d)")
+_PERCENT = re.compile(
+    r"%|\bpercent(?:age)?\b|\bper\s+cent\b|\bporcentaje\b|\bpor\s+ciento\b|\bpercentatge\b|\bphần\s+trăm\b"
+)
+
+
+def infer_numeric_scale(output_formatting: str, prompt: str = "") -> float | None:
+    """Upper bound of the numeric answer a template asks for: ``100.0``, ``1.0`` or ``None``.
+
+    The output formatting is read first: a ``0..100`` range or a percent sign or word means
+    ``100.0``, a ``0..1`` range means ``1.0``. When it says nothing, or both, the prompt body is read
+    for a range only (a percentage in the body, such as "a 5% raise", says nothing about the answer).
+    """
+    for text, percent_counts in ((output_formatting, True), (prompt, False)):
+        lowered = normalize_text(text)
+        hundred = bool(_RANGE_TO_100.search(lowered)) or (percent_counts and bool(_PERCENT.search(lowered)))
+        unit = bool(_RANGE_TO_1.search(lowered))
+        if hundred != unit:
+            return 100.0 if hundred else 1.0
+    return None
+
+
+def truncate(text: str | None, limit: int = 300) -> str:
+    """Single-line preview of ``text`` limited to ``limit`` characters."""
+    if text is None:
+        return ""
+    flat = _SPACES.sub(" ", text).strip()
+    return flat if len(flat) <= limit else flat[: limit - 3] + "..."

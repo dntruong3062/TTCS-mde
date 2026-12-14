@@ -1,0 +1,43 @@
+{
+    "name": "langbite-mde",
+    "version": "1.0.0",
+    "description": "LangBiTe MDE: metamodel, Langium DSL (Evaluation + Augmentation + Prompt Template), static well-formedness verification and AST-to-JSON export for model-driven bias testing of text-to-text LLMs.",
+    "license": "GPL-3.0-only",
+    "type": "module",
+    "engines": {
+        "node": ">=18.0.0"
+    },
+    "files": [
+        "bin",
+        "out",
+        "src",
+        "syntaxes"
+    ],
+    "bin": {
+        "langbite": "./bin/cli.js"
+    },
+    "scripts": {
+        "langium:generate": "langium generate",
+        "langium:watch": "langium generate --watch",
+        "build": "tsc -b tsconfig.json",
+        "watch": "tsc -b tsconfig.json --watch",
+        "typecheck": "tsc -p tsconfig.test.json",
+        "test": "vitest run",
+        "test:watch": "vitest",
+        "cli": "node ./bin/cli.js",
+        "example:validate": "node ./bin/cli.js validate examples/list_mini.lb",
+        "example:generate": "node ./bin/cli.js generate examples/list_mini.lb -d generated",
+        "example:invalid": "node ./bin/cli.js generate examples/invalid_demo.lb -d generated"
+    },
+    "dependencies": {
+        "chalk": "~5.6.2",
+        "commander": "~12.1.0",
+        "langium": "~3.5.0"
+    },
+    "devDependencies": {
+        "@types/node": "~20.19.0",
+        "langium-cli": "~3.5.2",
+        "typescript": "~5.9.3",
+        "vitest": "~3.2.7"
+    }
+}

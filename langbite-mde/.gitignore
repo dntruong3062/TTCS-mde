@@ -1,0 +1,6 @@
+node_modules/
+out/
+generated/
+*.tsbuildinfo
+*.log
+.DS_Store

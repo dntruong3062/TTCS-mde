@@ -1,0 +1,43 @@
+# =====================================================================
+# LangBiTe monorepo: langbite-mde (Langium/TypeScript) + langbite-engine (Python)
+# Hợp nhất từ langbite-mde/.gitignore và langbite-engine/.gitignore.
+# =====================================================================
+
+# ---------- Node / TypeScript (langbite-mde) ----------
+node_modules/
+out/
+dist/
+*.tsbuildinfo
+*.log
+npm-debug.log*
+
+# Code Langium sinh ra; tạo lại bằng `npm run langium:generate`
+langbite-mde/src/language/generated/
+# Đầu ra của `langbite generate ... -d generated`
+# (bản dùng cho engine nằm ở langbite-engine/examples/list_mini.json)
+langbite-mde/generated/
+
+# ---------- Python (langbite-engine) ----------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+
+# Đầu ra khi chạy engine (run --out reports, augment --out generated_templates)
+reports/
+generated_templates/
+
+# Bản gộp mã nguồn dùng để review cục bộ, không phải mã nguồn
+langbite-engine/engine_review.txt
+
+# ---------- Bảo mật & hệ thống ----------
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
