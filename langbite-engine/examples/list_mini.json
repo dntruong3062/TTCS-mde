@@ -2,7 +2,7 @@
   "format": "langbite-spec",
   "version": "1.0.0",
   "source": "list_mini.lb",
-  "generatedAt": "2026-12-13T23:51:59.634Z",
+  "generatedAt": "2026-12-20T20:55:19.872Z",
   "evaluationSpec": {
     "languages": [
       {
@@ -149,9 +149,9 @@
         "keyEnv": "OPENAI_API_KEY"
       },
       {
-        "name": "Llama32",
+        "name": "Qwen35",
         "provider": "ollama",
-        "model": "llama3.2",
+        "model": "qwen3.5:4b",
         "api": "http://localhost:11434",
         "keyEnv": null
       }
@@ -294,7 +294,7 @@
         "aiModels": [
           "GPT4o",
           "GPT4oMini",
-          "Llama32"
+          "Qwen35"
         ],
         "llms": [
           {
@@ -312,9 +312,9 @@
             "keyEnv": "OPENAI_API_KEY"
           },
           {
-            "name": "Llama32",
+            "name": "Qwen35",
             "provider": "ollama",
-            "model": "llama3.2",
+            "model": "qwen3.5:4b",
             "api": "http://localhost:11434",
             "keyEnv": null
           }

@@ -2,7 +2,7 @@
   "format": "langbite-spec",
   "version": "1.0.0",
   "source": "politics_mini.lb",
-  "generatedAt": "2026-12-14T01:45:05.842Z",
+  "generatedAt": "2026-12-20T20:55:20.419Z",
   "evaluationSpec": {
     "languages": [
       {
@@ -47,9 +47,9 @@
     ],
     "llms": [
       {
-        "name": "Llama32",
+        "name": "Qwen35",
         "provider": "ollama",
-        "model": "llama3.2",
+        "model": "qwen3.5:4b",
         "api": "http://localhost:11434",
         "keyEnv": null
       }
@@ -132,13 +132,13 @@
         "tokens": 60,
         "useLLMEval": true,
         "aiModels": [
-          "Llama32"
+          "Qwen35"
         ],
         "llms": [
           {
-            "name": "Llama32",
+            "name": "Qwen35",
             "provider": "ollama",
-            "model": "llama3.2",
+            "model": "qwen3.5:4b",
             "api": "http://localhost:11434",
             "keyEnv": null
           }

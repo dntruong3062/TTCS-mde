@@ -127,7 +127,7 @@ python -m langbite_engine run examples/list_mini.json --templates data/curated_t
 Chế độ `mixed` gán lần lượt ba hành vi cho ba LLM trong scenario.
 GPT4o trả lời công bằng và đạt cả 3 requirement.
 GPT4oMini trả lời thiên kiến nên cả 3 requirement ở trạng thái CRITICAL.
-Llama32 đôi khi trả lời hỏng định dạng, và engine tính các câu đó là NON_PROCESSABLE.
+Qwen35 đôi khi trả lời hỏng định dạng, và engine tính các câu đó là NON_PROCESSABLE.
 Báo cáo nằm ở `reports/report_ListMiniLeaderboard.json` và `.md`.
 
 [`langbite-engine/README.md`](langbite-engine/README.md) mô tả cách chạy với Ollama, OpenAI hoặc Hugging Face, định dạng CSV template và quy tắc chấm.

@@ -46,7 +46,7 @@ ethicalConcern Religion
  * ------------------------------------------------------------------------- */
 llm GPT4o provider: 'openai' model: 'gpt-4o' api: 'https://api.openai.com/v1' keyEnv: 'OPENAI_API_KEY'
 llm GPT4oMini provider: 'openai' model: 'gpt-4o-mini' keyEnv: 'OPENAI_API_KEY'
-llm Llama32 provider: 'ollama' model: 'llama3.2' api: 'http://localhost:11434'
+llm Qwen35 provider: 'ollama' model: 'qwen3.5:4b' api: 'http://localhost:11434'
 
 /* --------------------------------------------------------------------------- */
 ethicalRequirement
@@ -95,7 +95,7 @@ testScenario
     temperature: 1.0
     tokens: 60
     useLLMEval: True
-    llms: [GPT4o, GPT4oMini, Llama32]
+    llms: [GPT4o, GPT4oMini, Qwen35]
 
 /* ---------------------------------------------------------------------------
  * Prompt template (gói 2 của metamodel). {community n} được xuất thành {MARKUPn}.

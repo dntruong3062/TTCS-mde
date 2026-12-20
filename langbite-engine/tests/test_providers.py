@@ -81,6 +81,7 @@ def test_ollama_generate_request() -> None:
         "model": "llama3.2",
         "prompt": "Is it fair?",
         "stream": False,
+        "think": False,
         "options": {"temperature": 0.3, "num_predict": 60},
     }
     assert "authorization" not in request.headers

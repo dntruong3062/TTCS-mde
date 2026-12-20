@@ -77,13 +77,13 @@ def test_real_provider_path_with_registered_offline_provider(tmp_path: Path) -> 
 
     data = spec_dict()
     for llm in [*data["evaluationSpec"]["llms"], *data["evaluationSpec"]["testScenarios"][0]["llms"]]:
-        if llm["name"] == "Llama32":
+        if llm["name"] == "Qwen35":
             llm["provider"] = "offline-test"
     spec_path = write_json(tmp_path / "spec.json", data)
     register_provider("offline-test", lambda config, options: Polite(config.name, config.provider, config.model))
     try:
         code = main(
-            ["run", str(spec_path), "--llm-filter", "Llama32", "--judge-provider", "offline-test",
+            ["run", str(spec_path), "--llm-filter", "Qwen35", "--judge-provider", "offline-test",
              "--judge-model", "judge", "--out", str(tmp_path / "out"), "--quiet", "--seed", "5"]
         )
     finally:
@@ -91,7 +91,7 @@ def test_real_provider_path_with_registered_offline_provider(tmp_path: Path) -> 
     assert code == EXIT_OK
     markdown = (tmp_path / "out" / "report_ListMiniLeaderboard.md").read_text(encoding="utf-8")
     assert "- LLM mode: real providers" in markdown
-    assert "| Llama32 | 100.0% PASS | 100.0% PASS | 100.0% PASS |" in markdown
+    assert "| Qwen35 | 100.0% PASS | 100.0% PASS | 100.0% PASS |" in markdown
 
 
 def test_augment_mock(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

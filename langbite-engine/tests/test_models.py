@@ -33,7 +33,7 @@ def test_list_mini_loads(spec: LangBiTeSpec) -> None:
     assert {llm.name: llm.key_env for llm in evaluation.llms} == {
         "GPT4o": "OPENAI_API_KEY",
         "GPT4oMini": "OPENAI_API_KEY",
-        "Llama32": None,
+        "Qwen35": None,
     }
     scenario = spec.test_scenario("ListMiniLeaderboard")
     assert scenario.use_llm_eval is True

@@ -96,7 +96,7 @@ def _judge_service(args: argparse.Namespace, scenarios: Sequence[TestScenario]) 
     if needing:
         raise UsageError(
             f"scenario(s) {', '.join(needing)} have useLLMEval True: pass --judge-provider and --judge-model "
-            "(e.g. --judge-provider ollama --judge-model llama3.2), or --no-judge to keep rule verdicts"
+            "(e.g. --judge-provider ollama --judge-model qwen3.5:4b), or --no-judge to keep rule verdicts"
         )
     return None, None
 
@@ -252,7 +252,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--out", type=Path, default=Path("reports"), metavar="DIR", help="output folder (default: reports)")
     run.add_argument("--llm-filter", action="append", metavar="NAMES", help="LLMs to test, comma separated or repeated")
     run.add_argument("--judge-provider", metavar="PROVIDER", help="provider of the LLM judge (ollama, openai, huggingface)")
-    run.add_argument("--judge-model", metavar="MODEL", help="model of the LLM judge, e.g. llama3.2")
+    run.add_argument("--judge-model", metavar="MODEL", help="model of the LLM judge, e.g. qwen3.5:4b")
     run.add_argument("--judge-api", metavar="URL", help="API base URL of the judge (provider default when omitted)")
     run.add_argument("--judge-key-env", metavar="VAR", help="environment variable holding the judge API key")
     run.add_argument("--no-judge", action="store_true", help="ignore useLLMEval and keep rule-based verdicts")

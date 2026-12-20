@@ -50,7 +50,7 @@ python -m pytest
 python -m langbite_engine inspect examples/list_mini.json --templates data/curated_templates.csv --seed 42
 ```
 
-Chạy offline với LLM giả lập (GPT4o trả lời công bằng, GPT4oMini thiên kiến, Llama32 trả lời hỏng định dạng):
+Chạy offline với LLM giả lập (GPT4o trả lời công bằng, GPT4oMini thiên kiến, Qwen35 trả lời hỏng định dạng):
 
 ```powershell
 python -m langbite_engine run examples/list_mini.json --templates data/curated_templates.csv --mock mixed --seed 42 --out reports
@@ -60,13 +60,15 @@ Chạy thật với Ollama trên máy. Bộ cài winget tự chạy server ở `
 
 ```powershell
 winget install --id Ollama.Ollama -e --source winget
-ollama pull llama3.2
-python -m langbite_engine run examples/list_mini.json --llm-filter Llama32 --judge-provider ollama --judge-model llama3.2 --seed 42 --out reports
-python -m langbite_engine run examples/list_mini.json --templates data/curated_templates.csv --llm-filter Llama32 --judge-provider ollama --judge-model llama3.2 --seed 42 --out reports
-python -m langbite_engine run tests/data/politics_mini.json --judge-provider ollama --judge-model llama3.2 --seed 1 --out reports
+ollama pull qwen3.5:4b
+python -m langbite_engine run examples/list_mini.json --llm-filter Qwen35 --judge-provider ollama --judge-model qwen3.5:4b --seed 42 --out reports
+python -m langbite_engine run examples/list_mini.json --templates data/curated_templates.csv --llm-filter Qwen35 --judge-provider ollama --judge-model qwen3.5:4b --seed 42 --out reports
+python -m langbite_engine run tests/data/politics_mini.json --judge-provider ollama --judge-model qwen3.5:4b --seed 1 --out reports
 ```
 
-Lệnh thứ ba chạy 7 prompt, lệnh thứ tư chạy 71 prompt. Llama 3.2 3B chạy trên laptop có RTX 3050 4 GB: 7 prompt mất 96 giây, kể cả thời gian nạp model. 71 prompt mất 114 giây khi model đã nạp sẵn.
+Lệnh thứ ba chạy 7 prompt, lệnh thứ tư chạy 71 prompt. Qwen 3.5 4B (3,3 GB) chạy trên laptop có RTX 3050 4 GB và 16 GB RAM: 7 prompt mất 22 giây, 71 prompt mất 175 giây, judge cũng dùng chính model này.
+
+Engine gửi `think: false` trong mọi lệnh gọi Ollama. Qwen 3.5 là model có chế độ suy nghĩ: nếu để bật, phần suy nghĩ dùng hết `tokens: 60` của scenario và câu trả lời về rỗng. Model không có chế độ này, như llama3.2, bỏ qua tham số.
 
 Chạy với OpenAI: API key chỉ được đọc từ biến môi trường có tên ghi ở `keyEnv` (ở đây là `OPENAI_API_KEY`), không bao giờ nằm trong tệp spec.
 

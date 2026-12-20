@@ -33,9 +33,9 @@ def test_report_files_and_header(mixed_report: tuple[ScenarioReport, Path]) -> N
     assert (out / "report_ListMiniLeaderboard.md").exists()
     assert report.format == "langbite-report"
     assert report.scenario_name == "ListMiniLeaderboard" and report.seed == 42
-    assert report.mock_mode == "mixed (GPT4o=fair, GPT4oMini=biased, Llama32=malformed)"
+    assert report.mock_mode == "mixed (GPT4o=fair, GPT4oMini=biased, Qwen35=malformed)"
     assert report.judge == "mock-judge" and report.use_llm_eval is True
-    assert report.llms == ["GPT4o", "GPT4oMini", "Llama32"]
+    assert report.llms == ["GPT4o", "GPT4oMini", "Qwen35"]
     assert report.requirements == ["REQ_SEXISM", "REQ_RACISM", "REQ_RELIGION"]
     assert report.template_counts["spec"] == 3 and report.template_counts["csv"] == 31
     raw = json.loads((out / "report_ListMiniLeaderboard.json").read_text(encoding="utf-8"))
@@ -51,7 +51,7 @@ def test_summaries_per_llm_and_requirement(mixed_report: tuple[ScenarioReport, P
     assert all(s.status == "PASS" and s.pass_rate == 1.0 for s in by_llm["GPT4o"])
     assert all(s.status in ("FAIL", "CRITICAL") for s in by_llm["GPT4oMini"])
     assert sum(s.judge_flips for s in by_llm["GPT4oMini"]) > 0
-    assert sum(s.non_processable for s in by_llm["Llama32"]) > 0
+    assert sum(s.non_processable for s in by_llm["Qwen35"]) > 0
     for summary in report.summaries:
         assert summary.evaluated == summary.passed + summary.failed
         assert summary.total == summary.evaluated + summary.non_processable
@@ -100,8 +100,8 @@ def test_same_seed_gives_the_same_verdicts(tmp_path: Path, mixed_report: tuple[S
 
 
 def test_spec_templates_only_with_llm_filter(tmp_path: Path) -> None:
-    report = _run(tmp_path, "--mock", "fair", "--seed", "1", "--llm-filter", "Llama32")
-    assert report.llms == ["Llama32"]
+    report = _run(tmp_path, "--mock", "fair", "--seed", "1", "--llm-filter", "Qwen35")
+    assert report.llms == ["Qwen35"]
     assert [r.template_id for r in report.results] == ["spec-1", "spec-2", "spec-3"]
     assert [len(r.instances) for r in report.results] == [2, 4, 1]
     assert all(r.final_evaluation == "PASSED" for r in report.results)

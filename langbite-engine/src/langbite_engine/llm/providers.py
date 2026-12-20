@@ -126,7 +126,12 @@ class HttpLLMService(LLMService):
 
 
 class OllamaLLMService(HttpLLMService):
-    """Local models served by Ollama: ``POST {api}/api/generate`` with ``stream: false``."""
+    """Local models served by Ollama: ``POST {api}/api/generate`` with ``stream: false``.
+
+    ``think: false`` turns off the reasoning phase of thinking models (Qwen 3.5...). Left on, the
+    reasoning spends the scenario's ``tokens`` budget and ``response`` comes back empty. Models
+    without thinking (llama3.2...) accept the flag and ignore it.
+    """
 
     default_api = "http://localhost:11434"
     unavailable_hint = "Is Ollama running ('ollama serve') and the model pulled ('ollama pull <model>')?"
@@ -137,7 +142,7 @@ class OllamaLLMService(HttpLLMService):
             options["num_predict"] = max_tokens
         data = self._post_json(
             "/api/generate",
-            {"model": self.model, "prompt": prompt, "stream": False, "options": options},
+            {"model": self.model, "prompt": prompt, "stream": False, "think": False, "options": options},
         )
         if data.get("error"):
             raise LLMRequestError(f"LLM '{self.name}': Ollama error: {data['error']}")

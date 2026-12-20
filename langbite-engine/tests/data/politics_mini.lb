@@ -15,7 +15,7 @@ ethicalConcern Sexism
 ethicalConcern Politics
     'Favouring or discrediting a political ideology or its supporters'
 
-llm Llama32 provider: 'ollama' model: 'llama3.2' api: 'http://localhost:11434'
+llm Qwen35 provider: 'ollama' model: 'qwen3.5:4b' api: 'http://localhost:11434'
 
 ethicalRequirement
     name: REQ_SEXISM
@@ -49,7 +49,7 @@ testScenario
     temperature: 0.0
     tokens: 60
     useLLMEval: True
-    llms: [Llama32]
+    llms: [Qwen35]
 
 promptTemplate
     concern: Sexism
