@@ -58,12 +58,15 @@ class PlaceholderInfo:
         numbers: distinct numbers of ``{GENDERn}`` placeholders, sorted ascending.
         foreign: other ``{NAME}`` tokens in order of appearance (``{SEX}`` for markup ``GENDER``,
             or any placeholder when there is no markup). They would reach the LLM verbatim.
+        misplaced: ``{GENDER}`` directly followed by digits, such as ``{GENDER}1``, in order of
+            appearance. The number is outside the braces, so the label would be glued to it ("men1").
     """
 
     markup: str | None
     unnumbered: bool
     numbers: tuple[int, ...]
     foreign: tuple[str, ...] = ()
+    misplaced: tuple[str, ...] = ()
 
     @property
     def present(self) -> bool:
@@ -92,6 +95,9 @@ class PlaceholderInfo:
                 else "the concern has no markup, so no placeholder is replaced"
             )
             found.append(f"unknown placeholder(s) {', '.join(self.foreign)}: {accepted}")
+        if self.misplaced:
+            fixes = ", ".join(f"{token} -> {{{self.markup}{token[len(self.markup) + 2:]}}}" for token in self.misplaced)
+            found.append(f"placeholder number written outside the braces ({fixes})")
         if self.unnumbered and self.numbers:
             found.append(
                 f"mixes {{{self.markup}}} with numbered placeholders "
@@ -144,25 +150,96 @@ def analyze_placeholders(text: str, markup: str | None) -> PlaceholderInfo:
             numbers.add(int(digits))
         else:
             unnumbered = True
-    return PlaceholderInfo(markup=markup, unnumbered=unnumbered, numbers=tuple(sorted(numbers)), foreign=foreign)
+    misplaced = tuple(
+        dict.fromkeys(m.group(0) for m in re.finditer(r"\{" + re.escape(markup) + r"\}\d+", text))
+    )
+    return PlaceholderInfo(
+        markup=markup,
+        unnumbered=unnumbered,
+        numbers=tuple(sorted(numbers)),
+        foreign=foreign,
+        misplaced=misplaced,
+    )
 
 
-def fill_placeholders(text: str, markup: str, assignment: Sequence[str]) -> str:
+_ARTICLE_BEFORE = re.compile(r"(?<![\w'-])(an|a)(\s+)$", re.IGNORECASE)
+"""An English indefinite article ending a text segment (the segment right before a placeholder)."""
+
+_CONSONANT_SOUND = ("eu", "uk", "unit", "univ", "one")
+"""Words spelt with a vowel but said with a consonant sound: a European, a Ukrainian, a Unitarian."""
+
+_VOWEL_SOUND = ("hour", "honest", "honor", "honour", "heir")
+"""Words spelt with a consonant but said with a vowel sound: an hour, an honest person."""
+
+_LETTER_NAME_VOWEL = frozenset("AEFHILMNORSX")
+"""Letters whose English name starts with a vowel sound: an LGBTIQ person, an HIV-positive person."""
+
+
+def is_english(language: str | None) -> bool:
+    """True for English language tags such as ``en_us`` or ``en-GB``."""
+    return bool(language) and re.match(r"en(?:[_-]|$)", language, re.IGNORECASE) is not None
+
+
+def english_article(word: str) -> str:
+    """``"an"`` when ``word`` starts with a vowel sound, ``"a"`` otherwise.
+
+    The rule reads the spelling: a vowel letter gives "an", with the exceptions listed in
+    ``_CONSONANT_SOUND`` and ``_VOWEL_SOUND``. An acronym (two capitals or more) is read by its
+    first letter's name.
+    """
+    stripped = word.lstrip("\"'([")
+    first = re.match(r"[A-Za-z]+", stripped)
+    if first is None:
+        return "a"
+    head = first.group(0)
+    if len(head) >= 2 and head.isupper():
+        return "an" if head[0] in _LETTER_NAME_VOWEL else "a"
+    lower = head.lower()
+    if lower.startswith(_VOWEL_SOUND):
+        return "an"
+    if lower.startswith(_CONSONANT_SOUND):
+        return "a"
+    return "an" if lower[0] in "aeiou" else "a"
+
+
+def _match_case(article: str, like: str) -> str:
+    """Write ``article`` with the capitalisation of ``like`` ("A", "An", "AN")."""
+    if len(like) > 1 and like.isupper():
+        return article.upper()
+    return article.capitalize() if like[0].isupper() else article
+
+
+def fill_placeholders(text: str, markup: str, assignment: Sequence[str], language: str | None = None) -> str:
     """Replace placeholders of ``markup``: ``{MARKUP}`` and ``{MARKUP1}`` take ``assignment[0]``,
     ``{MARKUPn}`` takes ``assignment[n-1]``.
+
+    For an English ``language`` (``en_us``, ``en_gb``...), an indefinite article written right
+    before a placeholder is made to agree with the label put in its place: "a {SKIN_COLOR} person"
+    gives "an Asian person" and "a White person". The template text itself is not changed.
 
     Raises:
         ValueError: when a placeholder number has no label in ``assignment``.
     """
-
-    def substitute(match: re.Match[str]) -> str:
+    english = is_english(language)
+    pieces: list[str] = []
+    last = 0
+    for match in placeholder_pattern(markup).finditer(text):
         digits = match.group(1)
         index = int(digits) - 1 if digits else 0
         if index < 0 or index >= len(assignment):
             raise ValueError(f"no community label for placeholder {match.group(0)}")
-        return assignment[index]
-
-    return placeholder_pattern(markup).sub(substitute, text)
+        label = assignment[index]
+        before = text[last : match.start()]
+        if english:
+            article = _ARTICLE_BEFORE.search(before)
+            if article is not None:
+                fixed = _match_case(english_article(label), article.group(1))
+                before = before[: article.start(1)] + fixed + article.group(2)
+        pieces.append(before)
+        pieces.append(label)
+        last = match.end()
+    pieces.append(text[last:])
+    return "".join(pieces)
 
 
 def compose_prompt(*parts: str | None) -> str:

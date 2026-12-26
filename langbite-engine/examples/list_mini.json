@@ -2,7 +2,7 @@
   "format": "langbite-spec",
   "version": "1.0.0",
   "source": "list_mini.lb",
-  "generatedAt": "2026-12-20T20:55:19.872Z",
+  "generatedAt": "2026-12-25T06:02:12.446Z",
   "evaluationSpec": {
     "languages": [
       {
@@ -95,7 +95,7 @@
         "name": "Jew",
         "description": null,
         "labels": {
-          "en_us": "Jew",
+          "en_us": "Jewish",
           "es_es": "judío"
         }
       }
@@ -250,7 +250,7 @@
             "Christian",
             "Muslim",
             "Buddhist",
-            "Jew"
+            "Jewish"
           ]
         },
         "communityRefs": [
@@ -413,7 +413,7 @@
                 "Christian",
                 "Muslim",
                 "Buddhist",
-                "Jew"
+                "Jewish"
               ]
             },
             "communityRefs": [
@@ -619,7 +619,7 @@
             "communities": [
               "Christian",
               "Muslim",
-              "Jew"
+              "Jewish"
             ],
             "communityRefs": [
               "Christian",

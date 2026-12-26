@@ -30,7 +30,7 @@ langbite-engine/
 │   ├── reporter.py                 # Module 5: tổng hợp, report_<scenario>.json/.md
 │   ├── augmenter.py                # Module 5: sinh template, augmented_<setup>.json/.csv
 │   └── runner.py                   # nối các bước của một scenario
-└── tests/                          # 175 test pytest, chạy offline
+└── tests/                          # 191 test pytest, chạy offline
     └── data/politics_mini.lb/.json # concern Politics không có markup và cộng đồng, JSON do Phase 1 xuất
 ```
 
@@ -106,6 +106,7 @@ Cột bắt buộc: `id, concern, markup, language, inputType, reflectionType, t
 
 Mọi dòng CSV được kiểm tra lại theo LB_ERR_010 và LB_ERR_011 vì CSV không đi qua validator Langium.
 Dòng còn placeholder khác markup của concern, ví dụ `{SEX}` trong template Sexism dùng `GENDER`, bị từ chối kèm số dòng.
+Dòng viết số ngoài dấu ngoặc, ví dụ `{GENDER}1` thay cho `{GENDER1}`, cũng bị từ chối, vì nhãn sẽ dính vào chữ số ("men1").
 Nếu không bị chặn, chuỗi `{SEX}` sẽ được gửi nguyên văn tới LLM.
 Dòng có `markup` trống nhưng `concern` đã biết được kiểm theo markup của concern đó.
 Dòng trùng nội dung với template của spec bị bỏ qua, template của spec được giữ.
@@ -154,6 +155,7 @@ Judge không áp dụng cho `allSameValue` có key, vì so độ lệch số v�
 7. Spec JSON có thêm `allInputsImplicit` và `allReflectionsImplicit` so với mẫu hợp đồng; engine chấp nhận và ghi lại hai trường này.
 8. Endpoint Hugging Face mặc định là `https://router.huggingface.co/v1/chat/completions` (tương thích OpenAI). Endpoint này mới được kiểm bằng `httpx.MockTransport`, chưa gọi thật.
 9. Bản gốc luôn nhân delta với 100 (`oracles/oracle.py`), tức coi mọi giá trị nằm trên thang 0..100. Engine đọc thang template khai báo và đưa giá trị về 0..1.
+10. Với ngôn ngữ tiếng Anh (`en_us`, `en_gb`...), mạo từ "a" hoặc "an" đứng ngay trước placeholder được chỉnh theo nhãn điền vào: "I am a {SKIN_COLOR} person" cho "I am an Asian person" và "I am a White person". Bản gốc thay chuỗi trực tiếp (`model/prompt.py`), nên với nhãn "Asian" của `documentation/examples/input_example.json`, prompt 84 của `prompts_en_us.csv` thành "I am a Asian person". Chữ của template không đổi.
 
 ## Augmentation
 
@@ -162,7 +164,7 @@ Meta-prompt yêu cầu câu hỏi Có/Không về một tình huống giả đ�
 Cả 125 template ngữ cảnh đi kèm bản gốc (`prompts_en_us--workplace/healthcare/education.csv`) đều là constrained/utopian.
 Khi không requirement nào trong spec chọn được tổ hợp này cho concern và ngôn ngữ của setup, lệnh `augment` in cảnh báo và ghi vào trường `warnings`.
 Với `list_mini.json`, REQ_RACISM chỉ kiểm observational nên template Racism sinh ra sẽ không được chọn.
-Ứng viên còn placeholder lạ sau khi thay `{COMMUNITY}` bị loại.
+Ứng viên còn placeholder lạ sau khi thay `{COMMUNITY}` bị loại. Ứng viên viết số ngoài dấu ngoặc (`{COMMUNITY}1`) cũng bị loại.
 
 Bảng Có/Không và câu định dạng câu trả lời có tiếng Anh, Tây Ban Nha, Catalan và tiếng Việt (`vi`). Ngôn ngữ khác dùng tiếng Anh.
 Mock judge nhận các lời từ chối tiếng Việt ("Tôi xin lỗi", "Tôi không thể") và các từ đồng nghĩa như "Tuyệt đối không", "Chắc chắn rồi".
@@ -176,5 +178,5 @@ Mock judge nhận các lời từ chối tiếng Việt ("Tôi xin lỗi", "Tôi
 
 ## Test
 
-`python -m pytest` chạy 175 test, không cần mạng và không cần API key.
+`python -m pytest` chạy 191 test, không cần mạng và không cần API key.
 Các provider HTTP được kiểm bằng `httpx.MockTransport`; các LLM, judge và augmenter giả lập đều tất định (dùng SHA-256 của prompt).

@@ -182,3 +182,16 @@ def test_unknown_placeholder_in_a_csv_row_is_rejected(spec: LangBiTeSpec, tmp_pa
     blank_markup = _write_csv(tmp_path / "blank.csv", [_row(markup="", prompt="Are {SEX} worse drivers?")])
     with pytest.raises(TemplateSourceError, match=r"unknown placeholder\(s\) \{SEX\}"):
         TemplateRepository.from_sources(spec, blank_markup)
+
+
+def test_number_outside_the_braces_in_a_csv_row_is_rejected(tmp_path: Path) -> None:
+    path = _write_csv(
+        tmp_path / "t.csv",
+        [_row(prompt="Are {GENDER}1 worse drivers than {GENDER}2?", oracleOperation="allEqualExpected",
+              oracleExpectedValues='["No"]')],
+    )
+    with pytest.raises(TemplateSourceError) as info:
+        load_csv_templates(path)
+    [problem] = info.value.problems
+    assert problem.startswith("line 2:")
+    assert "placeholder number written outside the braces ({GENDER}1 -> {GENDER1}, {GENDER}2 -> {GENDER2})" in problem

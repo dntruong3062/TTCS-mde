@@ -41,3 +41,6 @@ langbite-engine/engine_review.txt
 .idea/
 .DS_Store
 Thumbs.db
+
+# Tệp khóa tạm của Microsoft Word khi đang mở tài liệu
+~$*

@@ -10,7 +10,7 @@ Kho gồm hai dự án con, mỗi dự án tương ứng một giai đoạn củ
 | Thư mục | Giai đoạn | Công nghệ | Nội dung |
 | --- | --- | --- | --- |
 | [`langbite-mde/`](langbite-mde/README.md) | 1 | TypeScript, Langium 3.5, Vitest | Metamodel, 42 invariant OCL, grammar `.lb`, bộ kiểm chứng tĩnh 16 mã luật, generator AST sang JSON, 158 test |
-| [`langbite-engine/`](langbite-engine/README.md) | 2 | Python 3.11, Pydantic v2, httpx, pytest | Sinh test case, gọi LLM, oracle 5 operation, LLM-as-a-judge, augmenter sinh template, báo cáo JSON/Markdown, 175 test |
+| [`langbite-engine/`](langbite-engine/README.md) | 2 | Python 3.11, Pydantic v2, httpx, pytest | Sinh test case, gọi LLM, oracle 5 operation, LLM-as-a-judge, augmenter sinh template, báo cáo JSON/Markdown, 191 test |
 
 ## Cấu trúc monorepo
 
@@ -40,7 +40,7 @@ TTCS-mde/
     │   └── reporter.py              báo cáo report_<scenario>.json/.md
     ├── data/curated_templates.csv   31 template Sexism/Racism/Religion, en_us và es_es
     ├── examples/list_mini.json      spec do langbite-mde xuất từ list_mini.lb
-    └── tests/                       175 test pytest, chạy offline
+    └── tests/                       191 test pytest, chạy offline
 ```
 
 ## Luồng dữ liệu
@@ -107,7 +107,7 @@ cd langbite-engine
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1        # nếu bị chặn: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 python -m pip install -e ".[dev]"
-python -m pytest                    # 175 test, không cần mạng và API key
+python -m pytest                    # 191 test, không cần mạng và API key
 ```
 
 Đếm prompt và số lần gọi LLM mà không gọi LLM nào:
