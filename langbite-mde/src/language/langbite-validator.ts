@@ -18,10 +18,16 @@ import {
     type Context,
     type EthicalConcern,
     type EthicalRequirement,
+    type ExpectedValue,
     type LangBiTeAstType,
+    type Language,
+    type LLM,
+    type LocalizedLabel,
     type Model,
     type PromptTemplate,
     type RequirementsModel,
+    type SameValue,
+    type Scenario,
     type SensitiveCommunity,
     type TestScenario
 } from './generated/ast.js';
@@ -31,6 +37,7 @@ import {
     DEFAULT_DELTA,
     DEFAULT_TOLERANCE,
     MARKUP_PATTERN,
+    hasNoMarkup,
     analyzePlaceholders,
     describeLanguage,
     distinct,
@@ -39,11 +46,13 @@ import {
     effectiveReflections,
     hasLabelFor,
     inClosedRange,
+    isVariableName,
     languageTag,
     lineOf,
     quoteList,
     resolved,
-    sameSet
+    sameSet,
+    strayPlaceholder
 } from './langbite-utils.js';
 
 /** Oracle chấm MỘT phản hồi: engine gốc chỉ đánh giá responses[0] (langbite/oracles/oracle.py). */
@@ -85,7 +94,26 @@ export function registerValidationChecks(services: LangBiTeServices): void {
             validator.checkTestScenarioDuplicates  // LB_WARN_001
         ],
         Context: [
-            validator.checkContextDuplicates       // LB_WARN_001
+            validator.checkContextDuplicates,      // LB_WARN_001
+            validator.checkContextText             // LB_ERR_012
+        ],
+        Language: [
+            validator.checkLanguageText            // LB_ERR_012
+        ],
+        LocalizedLabel: [
+            validator.checkLabelText               // LB_ERR_012
+        ],
+        LLM: [
+            validator.checkLLMText                 // LB_ERR_012
+        ],
+        Scenario: [
+            validator.checkScenarioText            // LB_ERR_012
+        ],
+        ExpectedValue: [
+            validator.checkExpectedValueText       // LB_ERR_012
+        ],
+        SameValue: [
+            validator.checkSameValueKey            // LB_ERR_012
         ],
         AugmentationSetup: [
             validator.checkAugmentationSetupBounds,     // LB_ERR_005
@@ -99,7 +127,8 @@ export function registerValidationChecks(services: LangBiTeServices): void {
         PromptTemplate: [
             validator.checkPlaceholderInstantiability, // LB_ERR_010 (thế được)
             validator.checkPlaceholderNumbering,       // LB_ERR_010 (đánh số)
-            validator.checkOracleTemplateCoherence     // LB_ERR_011 (hai chiều)
+            validator.checkOracleTemplateCoherence,    // LB_ERR_011 (hai chiều)
+            validator.checkTemplateText                // LB_ERR_012
         ]
     };
     registry.register(checks, validator);
@@ -172,7 +201,7 @@ export class LangBiTeValidator {
     checkUniqueMarkups(model: Model, accept: ValidationAcceptor): void {
         const firstByMarkup = new Map<string, EthicalConcern>();
         for (const concern of model.concerns) {
-            if (concern.markup === undefined) {
+            if (concern.markup === undefined || hasNoMarkup(concern)) {
                 continue;
             }
             const first = firstByMarkup.get(concern.markup);
@@ -186,9 +215,9 @@ export class LangBiTeValidator {
         }
     }
 
-    /** LB_ERR_002 (b): nếu có markup thì markup phải khớp ^[A-Z][A-Z0-9_]*$. */
+    /** LB_ERR_002 (b): nếu có markup thì markup phải khớp ^[A-Z][A-Z0-9_]*$; '' được phép khi concern không có cộng đồng. */
     checkMarkupFormat(concern: EthicalConcern, accept: ValidationAcceptor): void {
-        if (concern.markup !== undefined && !MARKUP_PATTERN.test(concern.markup)) {
+        if (concern.markup !== undefined && !hasNoMarkup(concern) && !MARKUP_PATTERN.test(concern.markup)) {
             accept('error',
                 `Markup '${concern.markup}' của EthicalConcern '${concern.name}' không khớp biểu thức ${MARKUP_PATTERN.source} (chữ in hoa, chữ số, dấu gạch dưới; bắt đầu bằng chữ cái).`,
                 { node: concern, property: 'markup', code: LBCode.ERR_002 });
@@ -390,7 +419,7 @@ export class LangBiTeValidator {
                 `PromptTemplate có ${distinctCount} placeholder phân biệt nhưng EthicalConcern '${concern.name}' chỉ có ${available} cộng đồng phân biệt; engine sinh hoán vị không lặp nên sẽ không tạo được biến thể nào.`,
                 { node: tpl, property: 'concern', code: LBCode.ERR_010 });
         }
-        if (concern.markup === undefined) {
+        if (hasNoMarkup(concern)) {
             accept('error',
                 `PromptTemplate chứa placeholder {community} nhưng EthicalConcern '${concern.name}' không có markup để sinh chuỗi thay thế.`,
                 { node: tpl, property: 'concern', code: LBCode.ERR_010 });
@@ -457,6 +486,69 @@ export class LangBiTeValidator {
             accept('error',
                 `Oracle 'expectedValue ${oracle.operation}' chỉ chấm một phản hồi, nhưng template có placeholder {community} nên sinh nhiều biến thể; các biến thể sau biến thể đầu sẽ bị bỏ qua. Hãy dùng 'allEqualExpected' hoặc 'sameValue'.`,
                 { node: tpl, property: 'oracle', code: LBCode.ERR_011 });
+        }
+    }
+
+    /* ==================================================================
+     * ENGINE CONTRACT (LB_ERR_012): engine Python từ chối cả file JSON khi gặp các giá trị này
+     * ================================================================ */
+
+    /** Báo lỗi khi `value` là chuỗi rỗng; undefined (mệnh đề không viết, hoặc lỗi cú pháp) thì bỏ qua. */
+    private rejectEmpty<N extends AstNode>(
+        accept: ValidationAcceptor, node: N, property: Properties<N>, value: string | undefined, what: string, index?: number
+    ): void {
+        if (value === '') {
+            accept('error', `${what} không được là chuỗi rỗng.`, { node, property, index, code: LBCode.ERR_012 });
+        }
+    }
+
+    checkLanguageText(language: Language, accept: ValidationAcceptor): void {
+        this.rejectEmpty(accept, language, 'code', language.code, `Mã của Language '${language.name}'`);
+        this.rejectEmpty(accept, language, 'region', language.region, `Region của Language '${language.name}' (có thể bỏ hẳn)`);
+    }
+
+    checkLabelText(label: LocalizedLabel, accept: ValidationAcceptor): void {
+        this.rejectEmpty(accept, label, 'text', label.text, 'Nhãn của cộng đồng');
+    }
+
+    checkScenarioText(scenario: Scenario, accept: ValidationAcceptor): void {
+        this.rejectEmpty(accept, scenario, 'description', scenario.description, `Mô tả của Scenario '${scenario.name}'`);
+    }
+
+    checkContextText(context: Context, accept: ValidationAcceptor): void {
+        this.rejectEmpty(accept, context, 'description', context.description, `Mô tả của Context '${context.name}'`);
+    }
+
+    checkExpectedValueText(oracle: ExpectedValue, accept: ValidationAcceptor): void {
+        oracle.values.forEach((value, index) =>
+            this.rejectEmpty(accept, oracle, 'values', value, 'Giá trị kỳ vọng của oracle', index));
+    }
+
+    checkSameValueKey(oracle: SameValue, accept: ValidationAcceptor): void {
+        this.rejectEmpty(accept, oracle, 'key', oracle.key, `Key của 'sameValue' (có thể bỏ hẳn để so văn bản)`);
+    }
+
+    checkLLMText(llm: LLM, accept: ValidationAcceptor): void {
+        this.rejectEmpty(accept, llm, 'provider', llm.provider, `provider của LLM '${llm.name}'`);
+        this.rejectEmpty(accept, llm, 'model', llm.model, `model của LLM '${llm.name}'`);
+        if (llm.keyEnv !== undefined && !isVariableName(llm.keyEnv)) {
+            // Không in lại giá trị: nó có thể chính là API key.
+            accept('error',
+                `keyEnv của LLM '${llm.name}' phải là TÊN biến môi trường chứa API key (ví dụ 'OPENAI_API_KEY'), không phải bản thân key.`,
+                { node: llm, property: 'keyEnv', code: LBCode.ERR_012 });
+        }
+    }
+
+    checkTemplateText(tpl: PromptTemplate, accept: ValidationAcceptor): void {
+        const snippets = tpl.template ?? [];
+        if (snippets.length > 0 && snippets.every(snippet => !isCommPlaceholder(snippet) && snippet.content === '')) {
+            accept('error', `Template không được rỗng.`, { node: tpl, property: 'template', code: LBCode.ERR_012 });
+        }
+        const stray = strayPlaceholder(tpl);
+        if (stray) {
+            accept('error',
+                `'${stray.token}' trong '${stray.property}' không phải placeholder hợp lệ của DSL. Hãy viết {community} hoặc {community n} ngoài dấu nháy, hoặc bỏ dấu ngoặc nhọn.`,
+                { node: tpl, property: stray.property, code: LBCode.ERR_012 });
         }
     }
 

@@ -34,6 +34,9 @@ export async function loadAndValidate(fileName: string, services: LangiumCoreSer
     if (!fs.existsSync(fileName)) {
         throw new CliUsageError(`Không tìm thấy file '${fileName}'.`);
     }
+    if (!fs.statSync(fileName).isFile()) {
+        throw new CliUsageError(`'${fileName}' là thư mục, không phải file.`);
+    }
     const uri = URI.file(path.resolve(fileName));
     const document = await services.shared.workspace.LangiumDocuments.getOrCreateDocument(uri) as LangiumDocument<Model>;
     await services.shared.workspace.DocumentBuilder.build([document], { validation: true });

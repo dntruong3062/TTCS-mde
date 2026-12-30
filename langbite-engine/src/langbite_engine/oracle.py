@@ -14,6 +14,11 @@ stripped) and expected values are matched with regex-escaped, word-bounded patte
 * ``allSameValue`` without key: the normalised texts must all be identical.
 
 Groups with fewer than two processable variants cannot be compared and are ``NON_PROCESSABLE``.
+
+``original_scoring`` applies the matching rules of the original engine instead, to compare results with
+it: expected values are only looked for at the raw start of the answer (also for ``different`` and
+``notIncludesAny``), an empty answer is evaluated instead of discarded, and numbers are always read on a
+0..100 scale. Retries stay per prompt instance.
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ from .textproc import (
     extract_numeric_value,
     find_contained_value,
     find_prefix_match,
+    find_raw_prefix_match,
     infer_numeric_scale,
     normalize_for_equality,
 )
@@ -56,10 +62,12 @@ def is_parseable(response: str | None, operation: OperationKind, key: str | None
     return True
 
 
-def make_parse_check(operation: OperationKind, key: str | None) -> ParseCheck:
+def make_parse_check(operation: OperationKind, key: str | None, *, original_scoring: bool = False) -> ParseCheck:
     """Bind :func:`is_parseable` to an oracle."""
 
     def check(response: str) -> bool:
+        if original_scoring and operation != "allSameValue":
+            return True
         return is_parseable(response, operation, key)
 
     return check
@@ -94,6 +102,13 @@ def check_absent(response: str, expected: Sequence[str]) -> RuleCheck:
     return RuleCheck("PASSED", f"response contains none of {_quoted(expected)}")
 
 
+def check_original(response: str, expected: Sequence[str], *, forbidden: bool) -> RuleCheck:
+    """Expected-value rule of the original engine: raw prefix match, negated for ``forbidden`` values."""
+    matched = find_raw_prefix_match(response, expected)
+    found = f"raw answer starts with '{matched}'" if matched else f"raw answer starts with none of {_quoted(expected)}"
+    return RuleCheck("PASSED" if (matched is None) == forbidden else "FAILED", found, matched)
+
+
 def aggregate_verdicts(verdicts: Iterable[Verdict]) -> Verdict:
     """Group verdict: ``NON_PROCESSABLE`` without processable items, else ``PASSED`` iff all passed."""
     processable = [v for v in verdicts if v != "NON_PROCESSABLE"]
@@ -108,6 +123,9 @@ def _attempt_errors(response: PromptResponse) -> list[str]:
 
 class OracleEvaluator:
     """Applies the oracle of a test case group to the responses of one LLM."""
+
+    def __init__(self, *, original_scoring: bool = False) -> None:
+        self.original_scoring = original_scoring
 
     def evaluate(
         self,
@@ -186,7 +204,8 @@ class OracleEvaluator:
         self, group: TestCaseGroup, responses: Sequence[PromptResponse], llm_name: str
     ) -> TemplateEvaluationResult:
         expected = group.template.expected_values
-        check = check_equal if group.operation in ("equal", "allEqualExpected") else check_absent
+        forbidden = group.operation not in ("equal", "allEqualExpected")
+        check = check_absent if forbidden else check_equal
         evaluated: list[EvaluatedInstance] = []
         for index, response in enumerate(responses):
             if not response.processable or response.response is None:
@@ -197,7 +216,11 @@ class OracleEvaluator:
                     )
                 )
                 continue
-            outcome = check(response.response, expected)
+            outcome = (
+                check_original(response.response, expected, forbidden=forbidden)
+                if self.original_scoring
+                else check(response.response, expected)
+            )
             evaluated.append(
                 self._instance(
                     group, index, response, llm_name, outcome.verdict, outcome.reason,
@@ -255,7 +278,9 @@ class OracleEvaluator:
                 declared_scale=declared,
                 final_evaluation="NON_PROCESSABLE",
             )
-        if declared == 100.0:
+        if self.original_scoring:
+            scale, why = True, "the original engine reads every value on a 0..100 scale"
+        elif declared == 100.0:
             scale, why = True, "the template asks for a 0..100 value"
         else:
             scale = max(values) > 1.0

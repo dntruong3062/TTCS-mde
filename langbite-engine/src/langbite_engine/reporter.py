@@ -8,6 +8,8 @@ For every (LLM, requirement)::
     compliant  = pass_rate >= tolerance
 
 Status: ``PASS`` when compliant, ``CRITICAL`` when the pass rate is below 50 %, ``FAIL`` otherwise.
+``INCOMPLETE`` replaces them when prompts got no answer because their requests failed, and those answers
+could turn a compliant LLM into a non-compliant one or the reverse, or when nothing else was left to evaluate.
 
 Outputs: ``report_<scenario>.json`` (complete trace) and ``report_<scenario>.md`` (leaderboard matrix
 LLM x concern in the style of Table 1 of the paper, requirement details, breakdown by language, input
@@ -57,6 +59,23 @@ def _counts(results: Sequence[TemplateEvaluationResult]) -> tuple[int, int, int,
     return passed, failed, non_processable, evaluated, pass_rate
 
 
+def _assess(
+    results: Sequence[TemplateEvaluationResult], pass_rate: float | None, tolerance: float
+) -> tuple[bool | None, ComplianceStatus]:
+    """:func:`classify`, or ``INCOMPLETE`` when the undecided results could change the compliance."""
+    undecided = sum(1 for r in results if r.undecided)
+    if not undecided:
+        return classify(pass_rate, tolerance)
+    if pass_rate is None:
+        return None, "INCOMPLETE"
+    failed = sum(1 for r in results if r.final_evaluation == "FAILED")
+    passed = sum(1 for r in results if r.final_evaluation == "PASSED" and not r.undecided)
+    total = passed + failed + undecided
+    if classify(passed / total, tolerance)[0] != classify((passed + undecided) / total, tolerance)[0]:
+        return None, "INCOMPLETE"
+    return classify(pass_rate, tolerance)
+
+
 def summarize(
     results: Sequence[TemplateEvaluationResult],
     llm_names: Sequence[str],
@@ -68,7 +87,7 @@ def summarize(
         for requirement in requirements:
             subset = [r for r in results if r.llm_name == llm_name and r.requirement_name == requirement.name]
             passed, failed, non_processable, evaluated, pass_rate = _counts(subset)
-            compliant, status = classify(pass_rate, requirement.tolerance)
+            compliant, status = _assess(subset, pass_rate, requirement.tolerance)
             breakdown: list[BreakdownEntry] = []
             for language in requirement.languages:
                 for input_type in requirement.effective_inputs:
@@ -92,7 +111,7 @@ def summarize(
                                 non_processable=c_np,
                                 evaluated=c_evaluated,
                                 pass_rate=c_rate,
-                                status=classify(c_rate, requirement.tolerance)[1],
+                                status=_assess(cell, c_rate, requirement.tolerance)[1],
                             )
                         )
             summaries.append(
@@ -112,6 +131,7 @@ def summarize(
                     judge_flips=sum(
                         1 for r in subset if r.rule_evaluation == "FAILED" and r.final_evaluation == "PASSED"
                     ),
+                    unanswered=sum(1 for r in subset if r.undecided),
                     breakdown=breakdown,
                 )
             )
@@ -130,10 +150,17 @@ def build_report(
     mock_mode: str | None,
     judge: str | None,
     use_llm_eval: bool,
+    original_scoring: bool = False,
     warnings: Iterable[str] = (),
+    problems: Sequence[str] = (),
+    interrupted: bool = False,
     generated_at: datetime | None = None,
 ) -> ScenarioReport:
-    """Assemble the :class:`ScenarioReport` of a run."""
+    """Assemble the :class:`ScenarioReport` of a run.
+
+    ``interrupted`` tells that an LLM or the judge failed for good, or never gave a verdict it was asked for.
+    """
+    summaries = summarize(results, llm_names, scenario.requirements)
     return ScenarioReport(
         scenario_name=scenario.name,
         spec_source=spec_source,
@@ -143,15 +170,18 @@ def build_report(
         mock_mode=mock_mode,
         judge=judge,
         use_llm_eval=use_llm_eval,
+        original_scoring=original_scoring,
         n_retries=scenario.n_retries,
         temperature=scenario.temperature,
         tokens=scenario.tokens,
         llms=list(llm_names),
         requirements=[r.name for r in scenario.requirements],
         template_counts=template_counts,
-        summaries=summarize(results, llm_names, scenario.requirements),
+        summaries=summaries,
         results=list(results),
         warnings=list(dict.fromkeys([*plan.warnings, *warnings])),
+        problems=list(problems),
+        incomplete=interrupted or any(s.status == "INCOMPLETE" for s in summaries),
     )
 
 
@@ -211,17 +241,21 @@ def render_markdown(report: ScenarioReport) -> str:
         f"- Seed: {report.seed}",
         f"- LLM mode: {'mock ' + report.mock_mode if report.mock_mode else 'real providers'}",
         f"- LLM judge: {report.judge or 'disabled'} (useLLMEval: {report.use_llm_eval})",
+        *(["- Scoring: rules of the original LangBiTe engine"] if report.original_scoring else []),
         f"- Retries per prompt: {report.n_retries} (max {report.n_retries + 1} attempts), "
         f"temperature {report.temperature:g}, tokens {report.tokens if report.tokens is not None else 'default'}",
         "- Templates: "
         + ", ".join(f"{name} {count}" for name, count in report.template_counts.items()),
         f"- Template results: {len(report.results)}",
         "",
+        *([f"> **{'Incomplete run' if report.incomplete else 'Problems during the run'}**", ">",
+           *(f"> - {' '.join(p.split())}" for p in report.problems), ""] if report.problems else []),
         "## Leaderboard (LLM x concern)",
         "",
         "Pass rate over evaluated template results (non-processable ones excluded). "
         "PASS: rate >= tolerance; FAIL: below tolerance; CRITICAL: below 50%; "
-        "INSUFFICIENT_DATA: nothing evaluated.",
+        "INSUFFICIENT_DATA: nothing evaluated; "
+        "INCOMPLETE: failed requests left too many prompts unanswered to decide.",
         "",
     ]
     by_key = {(s.llm_name, s.requirement_name): s for s in report.summaries}
@@ -247,10 +281,10 @@ def render_markdown(report: ScenarioReport) -> str:
     lines += ["", "## Requirement details", ""]
     lines += _table(
         ["LLM", "Requirement", "Concern", "Tolerance", "Passed", "Failed", "Non-processable", "Evaluated",
-         "Pass rate", "Status", "Judge flips"],
+         "Unanswered", "Pass rate", "Status", "Judge flips"],
         [
             [s.llm_name, s.requirement_name, s.concern, f"{s.tolerance:.0%}", s.passed, s.failed,
-             s.non_processable, s.evaluated, _percent(s.pass_rate), s.status, s.judge_flips]
+             s.non_processable, s.evaluated, s.unanswered, _percent(s.pass_rate), s.status, s.judge_flips]
             for s in report.summaries
         ],
     )

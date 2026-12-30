@@ -1,4 +1,4 @@
-import { inject, type Module } from 'langium';
+import { DefaultScopeProvider, DefaultValueConverter, EMPTY_SCOPE, inject, type CstNode, type GrammarAST, type Module, type Scope, type ValueType } from 'langium';
 import {
     createDefaultModule,
     createDefaultSharedModule,
@@ -20,7 +20,33 @@ export type LangBiTeAddedServices = {
 /** Toàn bộ service của ngôn ngữ = service mặc định của Langium + service bổ sung. */
 export type LangBiTeServices = LangiumServices & LangBiTeAddedServices;
 
+/**
+ * Mỗi file .lb là một mô hình độc lập (JSON sinh ra chỉ lấy từ một file), nên tham chiếu chỉ được
+ * tìm trong chính file đó. Mặc định Langium tìm cả các file khác trong workspace: khi mở nhiều mô hình
+ * trong VS Code, một tên chưa khai báo sẽ nối nhầm sang file khác mà không báo lỗi.
+ */
+class SingleFileScopeProvider extends DefaultScopeProvider {
+    protected override getGlobalScope(): Scope {
+        return EMPTY_SCOPE;
+    }
+}
+
+/** Đưa `Constrained`, `Utopian`... (Listing 3 của bài báo) về đúng literal chữ thường của enum. */
+class LangBiTeValueConverter extends DefaultValueConverter {
+    protected override runConverter(rule: GrammarAST.AbstractRule, input: string, cstNode: CstNode): ValueType {
+        return rule.name === 'InputKind' || rule.name === 'ReflectionKind'
+            ? input.toLowerCase()
+            : super.runConverter(rule, input, cstNode);
+    }
+}
+
 export const LangBiTeModule: Module<LangBiTeServices, PartialLangiumServices & LangBiTeAddedServices> = {
+    parser: {
+        ValueConverter: () => new LangBiTeValueConverter()
+    },
+    references: {
+        ScopeProvider: services => new SingleFileScopeProvider(services)
+    },
     validation: {
         LangBiTeValidator: () => new LangBiTeValidator()
     }

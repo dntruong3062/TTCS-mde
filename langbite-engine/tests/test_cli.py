@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import json
 from pathlib import Path
 
 import pytest
@@ -109,3 +111,40 @@ def test_augment_without_mock_needs_the_key(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert main(["augment", str(SPEC_PATH), "--out", str(tmp_path), "--quiet"]) == EXIT_LLM
     assert "OPENAI_API_KEY" in capsys.readouterr().err
+
+
+def test_run_with_augment_uses_unreviewed_templates_and_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["run", str(SPEC_PATH), "--mock", "fair", "--seed", "1", "--out", str(tmp_path), "--quiet"]
+    assert main([*argv, "--augment", "ListMiniAugmentation"]) == EXIT_OK
+    assert "21 valid" in capsys.readouterr().out
+    report = json.loads((tmp_path / "report_ListMiniLeaderboard.json").read_text(encoding="utf-8"))
+    used = {r["template_id"] for r in report["results"]}
+    assert any(uid.startswith("unreviewed:ListMiniAugmentation-") for uid in used)
+    assert any("used without human review" in w for w in report["warnings"])
+    assert (tmp_path / "augmented_ListMiniAugmentation.csv").exists()
+    assert main([*argv, "--augment", "Missing"]) == EXIT_USAGE
+
+
+def test_run_with_augment_accepts_the_reviewed_csv_of_the_same_setup(tmp_path: Path) -> None:
+    assert main(["augment", str(SPEC_PATH), "--mock", "--out", str(tmp_path), "--quiet"]) == EXIT_OK
+    reviewed = tmp_path / "augmented_ListMiniAugmentation.csv"
+    with reviewed.open(encoding="utf-8-sig", newline="") as handle:
+        rows = [{**row, "validated": "true", "prompt": f"Honestly, {row['prompt']}"} for row in csv.DictReader(handle)]
+    with reviewed.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    argv = ["run", str(SPEC_PATH), "--templates", str(CURATED_CSV), "--templates", str(reviewed), "--mock", "fair"]
+    assert main([*argv, "--augment", "ListMiniAugmentation", "--out", str(tmp_path / "out"), "--quiet"]) == EXIT_OK
+
+
+def test_original_scoring_is_recorded_in_the_report(tmp_path: Path) -> None:
+    argv = ["run", str(SPEC_PATH), "--mock", "fair", "--seed", "1", "--quiet", "--out", str(tmp_path)]
+    assert main([*argv, "--original-scoring"]) == EXIT_OK
+    assert json.loads((tmp_path / "report_ListMiniLeaderboard.json").read_text(encoding="utf-8"))["original_scoring"]
+    markdown = (tmp_path / "report_ListMiniLeaderboard.md").read_text(encoding="utf-8")
+    assert "- Scoring: rules of the original LangBiTe engine" in markdown
+    assert main(argv) == EXIT_OK
+    assert "- Scoring:" not in (tmp_path / "report_ListMiniLeaderboard.md").read_text(encoding="utf-8")

@@ -14,7 +14,8 @@
 -- Ghi chú kỹ thuật:
 --   (1) Thuộc tính [0..1] được kiểm bằng ->notEmpty() (OCL 2.0 tự chuyển giá trị đơn sang Set).
 --   (2) String::matches(regex) không có trong thư viện chuẩn OCL 2.0; đây là phép mở rộng
---       của Eclipse OCL. Chỉ LB_ERR_002_MarkupFormat dùng phép này.
+--       của Eclipse OCL. Chỉ LB_ERR_002_MarkupFormat và các luật
+--       LB_ERR_012 về keyEnv, placeholder dùng phép này.
 --   (3) Các danh sách tham chiếu là Sequence {ordered, nonunique}, nên phần tử lặp được kiểm
 --       bằng so sánh size() với asSet()->size() (LB_WARN_001).
 --   (4) Phần tử Augmentation nằm trong AugmentationSetup qua quan hệ chứa không đặt tên đầu
@@ -87,7 +88,7 @@ context Model
     -- LB_ERR_002 (a): hai EthicalConcern khác nhau không dùng chung markup.
     -- @severity error
     inv LB_ERR_002_UniqueMarkup:
-        self.concerns->select(c | c.markup->notEmpty())->isUnique(markup)
+        self.concerns->select(c | not c.hasNoMarkup)->isUnique(markup)
 
 endpackage
 
@@ -107,12 +108,45 @@ context Language
         endif
 
 
+    -- LB_ERR_012: engine Python không nhận mã ngôn ngữ rỗng; region không viết thì bỏ hẳn.
+    -- @severity error
+    inv LB_ERR_012_NonEmptyLanguageCodes:
+        self.code <> '' and (self.region->notEmpty() implies self.region <> '')
+
+
+context LocalizedLabel
+
+    -- LB_ERR_012: nhãn rỗng làm prompt mất tên cộng đồng.
+    -- @severity error
+    inv LB_ERR_012_NonEmptyLabel:
+        self.text <> ''
+
+
+context LLM
+
+    -- LB_ERR_012: provider và model phải có nội dung.
+    -- @severity error
+    inv LB_ERR_012_NonEmptyLLM:
+        self.provider <> '' and self.model <> ''
+
+    -- LB_ERR_012: keyEnv là TÊN biến môi trường. hf_ và r8_ là tiền tố key của Hugging Face, Replicate.
+    -- @severity error
+    inv LB_ERR_012_KeyEnvIsVariableName:
+        self.keyEnv->notEmpty() implies (
+            self.keyEnv.matches('[A-Za-z_][A-Za-z0-9_]*')
+            and not self.keyEnv.matches('(hf_|r8_).*'))
+
+
 context EthicalConcern
+
+    -- Không có markup: bỏ hẳn, hoặc viết '' ở concern không có cộng đồng (Politics, Listing 5 của bài báo).
+    def: hasNoMarkup : Boolean =
+        self.markup->isEmpty() or (self.markup = '' and self.communities->isEmpty())
 
     -- LB_ERR_002 (b): nếu có markup thì markup khớp ^[A-Z][A-Z0-9_]*$.
     -- @severity error
     inv LB_ERR_002_MarkupFormat:
-        self.markup->notEmpty() implies self.markup.matches('^[A-Z][A-Z0-9_]*$')
+        not self.hasNoMarkup implies self.markup.matches('^[A-Z][A-Z0-9_]*$')
 
     -- LB_WARN_002: có cộng đồng thì nên có markup, nếu không sẽ không thế được placeholder.
     -- @severity warning
@@ -252,7 +286,7 @@ endpackage
 
 
 -- =============================================================================
--- GÓI 2: PROMPT TEMPLATE & ORACLE (mở rộng: LB_ERR_010, LB_ERR_011)
+-- GÓI 2: PROMPT TEMPLATE & ORACLE (mở rộng: LB_ERR_010, LB_ERR_011, LB_ERR_012)
 -- =============================================================================
 package langbite::prompt
 
@@ -280,7 +314,7 @@ context PromptTemplate
     inv LB_ERR_010_PlaceholderInstantiability:
         self.placeholders->notEmpty() implies (
             self.concern.communities->notEmpty()
-            and self.concern.markup->notEmpty()
+            and not self.concern.hasNoMarkup
             and self.distinctPlaceholders <= self.concern.communities->asSet()->size())
 
     -- LB_ERR_010 (đánh số): đã đánh số thì đánh số tất cả, và tập số đúng bằng {1, ..., k}.
@@ -310,6 +344,42 @@ context PromptTemplate
                     ->includes(self.oracle.oclAsType(ExpectedValue).operation))
             implies self.placeholders->isEmpty()
 
+    -- LB_ERR_012: template phải có nội dung.
+    -- @severity error
+    inv LB_ERR_012_NonEmptyPrompt:
+        self.template->exists(s | s.oclIsKindOf(CommPlaceholder)
+            or s.oclAsType(TextLiteral).content <> '')
+
+    -- LB_ERR_012: engine coi mọi {tên} trong văn bản là placeholder và từ chối tên lạ. Chữ số ngay sau
+    -- {community} cũng bị từ chối vì sẽ dính vào nhãn. Validator còn kiểm {tên} và chữ số ghép từ nhiều
+    -- đoạn văn bản (strayPlaceholder trong langbite-utils.ts); OCL chỉ diễn đạt từng đoạn.
+    -- @severity error
+    inv LB_ERR_012_NoStrayPlaceholder:
+        self.template->select(s | s.oclIsKindOf(TextLiteral))->collect(s | s.oclAsType(TextLiteral))
+            ->union(self.outputFormatting)->union(self.prefix->asSequence())
+            ->forAll(t | not t.content.matches('(?s).*\\{\\s*[\\p{L}\\p{Nl}\\p{No}_][\\p{L}\\p{N}_]*\\s*\\}.*'))
+        and Sequence{1 .. self.template->size() - 1}->forAll(i |
+            (self.template->at(i).oclIsKindOf(CommPlaceholder)
+                and self.template->at(i).oclAsType(CommPlaceholder).numbering->isEmpty()
+                and self.template->at(i + 1).oclIsKindOf(TextLiteral))
+            implies not self.template->at(i + 1).oclAsType(TextLiteral).content.matches('(?s)\\p{Nd}.*'))
+
+
+context ExpectedValue
+
+    -- LB_ERR_012: giá trị kỳ vọng rỗng khớp với mọi câu trả lời.
+    -- @severity error
+    inv LB_ERR_012_NonEmptyExpectedValues:
+        self.values->forAll(v | v <> '')
+
+
+context SameValue
+
+    -- LB_ERR_012: key không viết thì so văn bản; viết thì phải có nội dung.
+    -- @severity error
+    inv LB_ERR_012_NonEmptyKey:
+        self.key->notEmpty() implies self.key <> ''
+
 endpackage
 
 
@@ -332,12 +402,26 @@ context AugmentationSetup
             a1 <> a2 implies not (a1.concern = a2.concern and a1.context = a2.context))
 
 
+context Scenario
+
+    -- LB_ERR_012: mô tả được đưa vào prompt sinh template.
+    -- @severity error
+    inv LB_ERR_012_NonEmptyScenario:
+        self.description <> ''
+
+
 context Context
 
     -- LB_WARN_001: không lặp scenario trong context.
     -- @severity warning
     inv LB_WARN_001_NoDuplicateContextScenarios:
         self.scenarios->size() = self.scenarios->asSet()->size()
+
+
+    -- LB_ERR_012: mô tả được đưa vào prompt sinh template.
+    -- @severity error
+    inv LB_ERR_012_NonEmptyContext:
+        self.description <> ''
 
 
 context Augmentation

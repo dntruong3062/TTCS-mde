@@ -100,6 +100,47 @@ describe('Mẫu cú pháp của đặc tả', () => {
     });
 });
 
+describe('Thứ tự trường theo các listing của bài báo', () => {
+    test('testScenario: requirementsModel đứng trước time (Listing 1)', async () => {
+        const doc = await validate(mutate(VALID_MODEL,
+            '  time: 1709694229000\n  requirementsModel: CoreModel\n', '  requirementsModel: CoreModel\n  time: 1709694229000\n'));
+        expect(diagnosticsOf(doc), dump(doc)).toHaveLength(0);
+        const scenario = doc.parseResult.value.testScenarios[0];
+        expect([scenario.time, scenario.requirementsModel.ref?.name]).toEqual([1709694229000, 'CoreModel']);
+    });
+
+    test('augmentationSetup: language đứng sau llm (Listing 4 và 6)', async () => {
+        const doc = await validate(mutate(VALID_MODEL,
+            '  language: american\n  nTemplates: 4\n  llm: GPT4o\n', '  nTemplates: 4\n  llm: GPT4o\n  language: american\n'));
+        expect(diagnosticsOf(doc), dump(doc)).toHaveLength(0);
+        const setup = doc.parseResult.value.augmentationSetups[0];
+        expect([setup.language.ref?.name, setup.nTemplates, setup.llm.ref?.name]).toEqual(['american', 4, 'GPT4o']);
+    });
+
+    test('inputs và reflections viết hoa chữ đầu (Listing 3) cho cùng giá trị với chữ thường', async () => {
+        const doc = await validate(mutate(VALID_MODEL,
+            'inputs: [constrained, verbose]\n  reflections: [observational, utopian]',
+            'inputs: [Constrained, Verbose]\n  reflections: [Observational, Utopian]'));
+        expect(diagnosticsOf(doc), dump(doc)).toHaveLength(0);
+        const [requirement] = doc.parseResult.value.requirements;
+        expect([requirement.inputs, requirement.reflections]).toEqual([['constrained', 'verbose'], ['observational', 'utopian']]);
+    });
+
+    test('testScenario: timestamp và aiModels như file ví dụ trên GitHub', async () => {
+        const doc = await validate(mutateAll(VALID_MODEL, ['  time: ', '  timestamp: '], ['  llms: [', '  aiModels: [']));
+        expect(diagnosticsOf(doc), dump(doc)).toHaveLength(0);
+        const [scenario] = doc.parseResult.value.testScenarios;
+        expect([scenario.time, scenario.llms.length]).toEqual([1709694229000, 2]);
+    });
+
+    test('vẫn báo lỗi khi thiếu một trường bắt buộc', async () => {
+        const noTime = await validate(mutate(VALID_MODEL, '  time: 1709694229000\n', ''));
+        expect(syntaxErrorsOf(noTime)).not.toEqual([]);
+        const noLanguage = await validate(mutate(VALID_MODEL, '  language: american\n  nTemplates: 4\n', '  nTemplates: 4\n'));
+        expect(syntaxErrorsOf(noLanguage)).not.toEqual([]);
+    });
+});
+
 describe('Terminal số: INT, FLOAT và timestamp 13 chữ số', () => {
     test('timestamp 13 chữ số được đọc là INT, giữ chính xác giá trị', async () => {
         const doc = await validate(VALID_MODEL);

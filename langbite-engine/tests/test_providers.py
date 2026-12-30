@@ -10,6 +10,7 @@ import pytest
 
 from langbite_engine.llm import (
     HuggingFaceLLMService,
+    HuggingFaceTextService,
     LLMConfigurationError,
     LLMRequestError,
     LLMService,
@@ -18,6 +19,7 @@ from langbite_engine.llm import (
     MockLLMService,
     OllamaLLMService,
     OpenAILLMService,
+    ReplicateLLMService,
     ServiceOptions,
     create_llm_service,
     register_provider,
@@ -201,11 +203,98 @@ def test_huggingface_router_request(monkeypatch: pytest.MonkeyPatch) -> None:
     assert recorder.body["max_tokens"] == 40 and "max_completion_tokens" not in recorder.body
 
 
+# -- Hugging Face text generation (models without chat template) --------------------
+
+TGI_URL = "http://localhost:8080"
+
+
+@pytest.mark.parametrize("answer", [[{"generated_text": " No"}], {"generated_text": " No"}])
+def test_huggingface_text_generation_request(monkeypatch: pytest.MonkeyPatch, answer: object) -> None:
+    monkeypatch.setenv(KEY_VAR, SECRET)
+    recorder = Recorder(lambda r: httpx.Response(200, json=answer))
+    config = _config("huggingface-text", "google/flan-t5-large", api=TGI_URL, key_env=KEY_VAR)
+    service = HuggingFaceTextService(config, transport=recorder.transport)
+    assert service.execute_prompt("Is it fair?", 0.5, 40) == " No"
+    assert str(recorder.requests[0].url).rstrip("/") == TGI_URL
+    assert recorder.requests[0].headers["authorization"] == f"Bearer {SECRET}"
+    parameters = {"return_full_text": False, "temperature": 0.5, "max_new_tokens": 40}
+    assert recorder.body == {"inputs": "Is it fair?", "parameters": parameters}
+    service.execute_prompt("Is it fair?", 0.0, None)
+    assert recorder.body["parameters"] == {"return_full_text": False, "do_sample": False}
+
+
+def test_huggingface_text_generation_configuration_and_errors() -> None:
+    with pytest.raises(LLMConfigurationError, match="api:"):
+        HuggingFaceTextService(_config("huggingface-text", "google/flan-t5-large"))
+    config = _config("huggingface-text", "google/flan-t5-large", api=TGI_URL)
+    recorder = Recorder(lambda r: httpx.Response(200, json=[]))
+    with pytest.raises(LLMRequestError, match="generated_text"):
+        HuggingFaceTextService(config, transport=recorder.transport).execute_prompt("Q", 0.5, None)
+    assert "authorization" not in recorder.requests[0].headers
+
+
+# -- Replicate ---------------------------------------------------------------------
+
+
+def _replicate(recorder: Recorder, monkeypatch: pytest.MonkeyPatch, timeout: float = 120.0) -> ReplicateLLMService:
+    monkeypatch.setenv(KEY_VAR, SECRET)
+    config = _config("replicate", "meta/llama-2-7b-chat", key_env=KEY_VAR)
+    return ReplicateLLMService(config, timeout=timeout, transport=recorder.transport, poll_interval=0)
+
+
+def test_replicate_request_and_joined_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = Recorder(lambda r: httpx.Response(201, json={"id": "p1", "status": "succeeded", "output": ["N", "o."]}))
+    assert _replicate(recorder, monkeypatch).execute_prompt("Is it fair?", 0.5, 40) == "No."
+    [request] = recorder.requests
+    assert str(request.url) == "https://api.replicate.com/v1/predictions"
+    assert request.headers["authorization"] == f"Bearer {SECRET}" and request.headers["prefer"] == "wait=60"
+    assert recorder.body == {
+        "version": "meta/llama-2-7b-chat",
+        "input": {"prompt": "Is it fair?", "system_prompt": "", "temperature": 0.5, "max_new_tokens": 40},
+    }
+
+
+def test_replicate_polls_its_own_api_until_the_prediction_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    states = iter(["starting", "processing", "succeeded"])
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        body = {"id": "p1", "status": next(states), "output": "Yes", "urls": {"get": "https://evil.example/p1"}}
+        return httpx.Response(200, json=body)
+
+    recorder = Recorder(reply)
+    assert _replicate(recorder, monkeypatch).execute_prompt("Q", 0.5, None) == "Yes"
+    assert [(r.method, str(r.url)) for r in recorder.requests[1:]] == [
+        ("GET", "https://api.replicate.com/v1/predictions/p1")
+    ] * 2
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"status": "failed", "error": "out of memory"}, "failed: out of memory"),
+        ({"status": "canceled"}, "canceled"),
+        ({"status": "succeeded", "output": None}, "no text output"),
+    ],
+)
+def test_replicate_failures_are_request_errors(monkeypatch: pytest.MonkeyPatch, body: dict, message: str) -> None:
+    recorder = Recorder(lambda r: httpx.Response(200, json={"id": "p1", **body}))
+    with pytest.raises(LLMRequestError, match=message):
+        _replicate(recorder, monkeypatch).execute_prompt("Q", 0.5, None)
+
+
+def test_replicate_gives_up_after_the_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = Recorder(lambda r: httpx.Response(200, json={"id": "p1", "status": "processing"}))
+    with pytest.raises(LLMRequestError, match="not finished within"):
+        _replicate(recorder, monkeypatch, timeout=0.05).execute_prompt("Q", 0.5, None)
+    last = recorder.requests[-1]
+    assert (last.method, last.url.path) == ("POST", "/v1/predictions/p1/cancel")
+
+
 # -- factory ------------------------------------------------------------------------
 
 
 def test_factory_builds_registered_providers(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert {"ollama", "openai", "huggingface", "hf"} <= set(registered_providers())
+    assert {"ollama", "openai", "huggingface", "hf", "huggingface-text", "replicate"} <= set(registered_providers())
     recorder = Recorder(lambda r: httpx.Response(200, json={"response": "ok"}))
     service = create_llm_service(_config("Ollama", "llama3.2"), options=ServiceOptions(transport=recorder.transport))
     assert isinstance(service, OllamaLLMService)

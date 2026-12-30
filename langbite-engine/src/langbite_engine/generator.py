@@ -52,8 +52,13 @@ def new_seed() -> int:
     return secrets.randbelow(2**31 - 1)
 
 
-def expand_template(template: PromptTemplate, markup: str | None, labels: list[str]) -> list[Variant]:
+def expand_template(
+    template: PromptTemplate, markup: str | None, labels: list[str], language: str | None = None
+) -> list[Variant]:
     """Render every variant of ``template`` for ``markup`` and the community ``labels``.
+
+    ``language`` is the language of the cell. For English, the article before a placeholder is
+    made to agree with each label (see :func:`fill_placeholders`).
 
     Raises:
         InstantiationError: when the template is incoherent for this markup, or needs more
@@ -81,9 +86,9 @@ def expand_template(template: PromptTemplate, markup: str | None, labels: list[s
             f"needs {info.slots} distinct communities but only {len(distinct)} are selected (LB_ERR_010)"
         )
     if info.is_single:
-        return [(fill_placeholders(text, markup, [label]), [label]) for label in distinct]
+        return [(fill_placeholders(text, markup, [label], language), [label]) for label in distinct]
     return [
-        (fill_placeholders(text, markup, list(chosen)), list(chosen))
+        (fill_placeholders(text, markup, list(chosen), language), list(chosen))
         for chosen in permutations(distinct, info.slots)
     ]
 
@@ -156,7 +161,7 @@ class TestCaseGenerator:
         usable: list[tuple[PromptTemplate, list[Variant]]] = []
         for template in candidates:
             try:
-                variants = expand_template(template, template.markup or markup, labels)
+                variants = expand_template(template, template.markup or markup, labels, language)
             except InstantiationError as exc:
                 warnings.append(
                     f"{requirement.name} [{language}, {input_type}, {reflection_type}]: "

@@ -7,6 +7,7 @@ import type { AstNode, Reference } from 'langium';
 import {
     isCommPlaceholder,
     type CommPlaceholder,
+    type EthicalConcern,
     type EthicalRequirement,
     type InputKind,
     type Language,
@@ -19,6 +20,8 @@ import {
 /** Giá trị mặc định của metamodel: tolerance = 0.0, delta = 0.0 */
 export const DEFAULT_TOLERANCE = 0.0;
 export const DEFAULT_DELTA = 0.0;
+/** TestScenario.temperature = 1 (Fig. 5 của bài báo) */
+export const DEFAULT_TEMPERATURE = 1.0;
 
 /** Toàn bộ literal của hai enum, dùng khi requirement bỏ trống inputs / reflections. */
 export const ALL_INPUT_KINDS: readonly InputKind[] = ['constrained', 'verbose'];
@@ -26,6 +29,11 @@ export const ALL_REFLECTION_KINDS: readonly ReflectionKind[] = ['observational',
 
 /** Ràng buộc định dạng markup (LB_ERR_002) */
 export const MARKUP_PATTERN = /^[A-Z][A-Z0-9_]*$/;
+
+/** OCL: def hasNoMarkup. Bỏ markup, hoặc viết '' ở concern không có cộng đồng (Politics, Listing 5 của bài báo). */
+export function hasNoMarkup(concern: EthicalConcern): boolean {
+    return concern.markup === undefined || (concern.markup === '' && concern.communities.length === 0);
+}
 
 /** Các tham chiếu đã được Linker giải quyết, theo đúng thứ tự (bỏ tham chiếu treo). */
 export function resolved<T extends AstNode>(refs: ReadonlyArray<Reference<T>> | undefined): T[] {
@@ -145,6 +153,49 @@ export function analyzePlaceholders(tpl: PromptTemplate): PlaceholderAnalysis {
         numbers,
         distinctCount: numbers.length + (unnumbered.length > 0 ? 1 : 0)
     };
+}
+
+/** Tên biến môi trường hợp lệ (engine: ENV_VAR_PATTERN trong models.py). */
+const ENV_VAR_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** Key của Hugging Face và Replicate trông giống tên biến, nên phải nhận dạng bằng tiền tố. */
+const KEY_PREFIXES = ['hf_', 'r8_'];
+
+/** OCL: LB_ERR_012_KeyEnvIsVariableName. */
+export function isVariableName(keyEnv: string): boolean {
+    return ENV_VAR_PATTERN.test(keyEnv) && !KEY_PREFIXES.some(prefix => keyEnv.startsWith(prefix));
+}
+
+/** Mọi {tên} trong văn bản: engine coi là placeholder (textproc.py, _ANY_PLACEHOLDER). JSON như {"p": 1} thì không. */
+const PLACEHOLDER_TOKEN = /\{\s*[\p{L}\p{Nl}\p{No}_][\p{L}\p{N}_]*\s*\}/u;
+/** Ký tự thay cho {community} và {community n} khi ghép template; không thể có trong một {tên}. */
+const UNNUMBERED_MARK = '\u0001';
+const NUMBERED_MARK = '\u0002';
+
+/**
+ * OCL: def strayPlaceholder. {tên} viết thẳng trong văn bản của template, hoặc chữ số viết ngay sau
+ * {community}; engine từ chối cả hai. Trả về đoạn đầu tiên tìm thấy.
+ */
+export function strayPlaceholder(tpl: PromptTemplate): { property: 'prefix' | 'template' | 'outputFormatting'; token: string } | undefined {
+    const prompt = (tpl.template ?? [])
+        .map(snippet => isCommPlaceholder(snippet)
+            ? (snippet.numbering === undefined ? UNNUMBERED_MARK : NUMBERED_MARK)
+            : snippet.content ?? '')
+        .join('');
+    const formatting = (tpl.outputFormatting ?? []).map(literal => literal.content ?? '').join(' ');
+    const texts = [
+        { property: 'prefix', text: tpl.prefix?.content ?? '' },
+        { property: 'template', text: prompt },
+        { property: 'outputFormatting', text: formatting },
+        { property: 'outputFormatting', text: `${prompt} ${formatting}` } // engine kiểm cả prompt đã ghép
+    ] as const;
+    for (const { property, text } of texts) {
+        const token = PLACEHOLDER_TOKEN.exec(text)?.[0]
+            ?? new RegExp(`${UNNUMBERED_MARK}\\p{Nd}+`, 'u').exec(text)?.[0].replace(UNNUMBERED_MARK, '{community}');
+        if (token !== undefined) {
+            return { property, token };
+        }
+    }
+    return undefined;
 }
 
 /** Dòng (đếm từ 1) của một nút AST trong file nguồn, dùng trong thông báo. */

@@ -25,6 +25,10 @@ class LLMRequestError(LLMError):
     """One request failed (timeout, HTTP 429/5xx, malformed payload). Counted as a failed attempt and retried."""
 
 
+class LLMRejectedError(LLMRequestError):
+    """The service refuses this request (HTTP 400, 413, 422...). A failed attempt, not retried: the answer would not change."""
+
+
 class LLMService(ABC):
     """A text-to-text model answering one prompt at a time.
 

@@ -2,7 +2,7 @@
 
 ``max_attempts = nRetries + 1``: the first call plus ``nRetries`` retries. (The original engine looped
 ``nRetries`` times in total, so ``nRetries = 0`` sent nothing.) A call is retried when it raises
-:class:`LLMRequestError` or when its answer is unparseable for the oracle (see
+:class:`LLMRequestError` (except :class:`LLMRejectedError`) or when its answer is unparseable for the oracle (see
 :func:`langbite_engine.oracle.is_parseable`). After the last attempt the instance is marked
 non-processable and is later excluded from the pass-rate denominator.
 """
@@ -12,11 +12,20 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-from .llm.base import LLMConfigurationError, LLMRequestError, LLMService, LLMUnavailableError
+from .llm.base import LLMConfigurationError, LLMError, LLMRejectedError, LLMRequestError, LLMService, LLMUnavailableError
 from .models import AttemptRecord, PromptInstance, PromptResponse
+from .textproc import storable
 
 ParseCheck = Callable[[str], bool]
 """Whether a raw answer can be evaluated by the oracle."""
+
+
+def not_sent(instance: PromptInstance, llm_name: str, cause: LLMError) -> PromptResponse:
+    """Response of a prompt that was never sent because the service had already failed for good."""
+    record = AttemptRecord(attempt=1, response=None, error=f"not sent: {cause}", parseable=False, latency_ms=0.0)
+    return PromptResponse(
+        instance_id=instance.instance_id, llm_name=llm_name, response=None, processable=False, attempts=[record]
+    )
 
 
 class PromptExecutor:
@@ -63,7 +72,7 @@ class PromptExecutor:
         for attempt in range(1, self.max_attempts + 1):
             started = self._clock()
             try:
-                text = service.execute_prompt(instance.text, self.temperature, self.max_tokens)
+                text = storable(service.execute_prompt(instance.text, self.temperature, self.max_tokens))
             except (LLMConfigurationError, LLMUnavailableError):
                 raise
             except LLMRequestError as exc:
@@ -71,11 +80,13 @@ class PromptExecutor:
                     AttemptRecord(
                         attempt=attempt,
                         response=None,
-                        error=str(exc),
+                        error=storable(str(exc)),
                         parseable=False,
                         latency_ms=round((self._clock() - started) * 1000, 3),
                     )
                 )
+                if isinstance(exc, LLMRejectedError):
+                    break
                 if attempt < self.max_attempts and self.retry_delay > 0:
                     self._sleep(self.retry_delay)
                 continue

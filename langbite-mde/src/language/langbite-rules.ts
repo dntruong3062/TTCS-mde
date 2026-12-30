@@ -18,6 +18,7 @@ export const LBCode = {
     ERR_009: 'LB_ERR_009',
     ERR_010: 'LB_ERR_010',
     ERR_011: 'LB_ERR_011',
+    ERR_012: 'LB_ERR_012',
     WARN_001: 'LB_WARN_001',
     WARN_002: 'LB_WARN_002',
     WARN_003: 'LB_WARN_003',
@@ -55,7 +56,7 @@ export const LB_RULES: readonly RuleInfo[] = [
         code: LBCode.ERR_002,
         severity: 'error',
         category: 'Uniqueness',
-        description: 'Markup của các EthicalConcern không được trùng nhau và phải khớp ^[A-Z][A-Z0-9_]*$.',
+        description: 'Markup của các EthicalConcern không được trùng nhau và phải khớp ^[A-Z][A-Z0-9_]*$. Concern không có cộng đồng được viết markup rỗng.',
         ocl: ['LB_ERR_002_UniqueMarkup', 'LB_ERR_002_MarkupFormat']
     },
     {
@@ -123,6 +124,18 @@ export const LB_RULES: readonly RuleInfo[] = [
         category: 'Prompt Template Integrity (mở rộng)',
         description: 'Oracle sameValue / allEqualExpected cần template có {community}; oracle equal / different / notIncludesAny (chấm một phản hồi) cần template KHÔNG có {community}.',
         ocl: ['LB_ERR_011_GroupOracleNeedsPlaceholder', 'LB_ERR_011_IndividualOracleForbidsPlaceholder']
+    },
+    {
+        code: LBCode.ERR_012,
+        severity: 'error',
+        category: 'Engine Contract (mở rộng)',
+        description: 'Giá trị engine Python không nhận: chuỗi rỗng ở chỗ bắt buộc có nội dung, {tên} viết thẳng trong văn bản prompt (phải dùng {community}), keyEnv không phải tên biến môi trường (ví dụ dán thẳng API key).',
+        ocl: [
+            'LB_ERR_012_NonEmptyLanguageCodes', 'LB_ERR_012_NonEmptyLabel', 'LB_ERR_012_NonEmptyLLM',
+            'LB_ERR_012_KeyEnvIsVariableName', 'LB_ERR_012_NonEmptyPrompt', 'LB_ERR_012_NoStrayPlaceholder',
+            'LB_ERR_012_NonEmptyExpectedValues', 'LB_ERR_012_NonEmptyKey', 'LB_ERR_012_NonEmptyScenario',
+            'LB_ERR_012_NonEmptyContext'
+        ]
     },
     {
         code: LBCode.WARN_001,

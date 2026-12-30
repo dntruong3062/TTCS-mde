@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeFileSystem } from 'langium/node';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
-import { generateAction, validateAction, EXIT_MODEL_ERRORS, EXIT_OK, EXIT_USAGE } from '../src/cli/main.js';
+import main, { generateAction, validateAction, EXIT_MODEL_ERRORS, EXIT_OK, EXIT_USAGE } from '../src/cli/main.js';
 import { buildSpec, generateJsonFromFile, SPEC_FORMAT, SPEC_VERSION, type LangBiTeSpec } from '../src/cli/generator.js';
 import { CliUsageError } from '../src/cli/cli-util.js';
 import { createLangBiTeServices } from '../src/language/langbite-module.js';
@@ -87,6 +87,16 @@ describe('buildSpec: làm phẳng tham chiếu thành JSON tự chứa', () => {
         expect(req.allCommunitiesImplicit).toBe(true);
         expect(req.communityRefs).toEqual(['Men', 'Women']);
         expect(req.communities.es_es).toEqual(['los hombres', 'las mujeres']);
+    });
+
+    test(`markup rỗng '' được xuất như khi không có markup`, async () => {
+        const spec = await specOf(mutate(VALID_MODEL, `'Political partiality'`, `'Political partiality' ''`));
+        expect(spec.evaluationSpec.concerns.find(c => c.name === 'Politics')?.markup).toBeNull();
+    });
+
+    test('bỏ temperature thì lấy mặc định 1.0 của metamodel (Fig. 5)', async () => {
+        const spec = await specOf(mutate(VALID_MODEL, '  temperature: 1.0\n', ''));
+        expect(spec.evaluationSpec.testScenarios[0].temperature).toBe(1);
     });
 
     test('concern không có markup được xuất là chuỗi rỗng trong requirement, null trong danh mục concern', async () => {
@@ -204,7 +214,7 @@ describe('generateJsonFromFile: cổng kiểm chứng trước khi xuất', () =
         const errorCodes = new Set(result.errors.map(d => d.code));
         for (const code of [
             LBCode.ERR_001, LBCode.ERR_002, LBCode.ERR_003, LBCode.ERR_004, LBCode.ERR_005, LBCode.ERR_006,
-            LBCode.ERR_007, LBCode.ERR_008, LBCode.ERR_009, LBCode.ERR_010, LBCode.ERR_011
+            LBCode.ERR_007, LBCode.ERR_008, LBCode.ERR_009, LBCode.ERR_010, LBCode.ERR_011, LBCode.ERR_012
         ]) {
             expect(errorCodes, `thiếu ${code}`).toContain(code);
         }
@@ -254,6 +264,49 @@ describe('CLI: exit code', () => {
         const outDir = path.join(tmpDir, 'cli-ok');
         expect(await generateAction(VALID_EXAMPLE, { destination: outDir })).toBe(EXIT_OK);
         expect(fs.existsSync(path.join(outDir, 'list_mini.json'))).toBe(true);
+    });
+
+    /** Chạy CLI như người dùng gõ lệnh, trả về exit code và phần in ra stderr. */
+    async function runCli(...args: string[]): Promise<{ code: number; stderr: string }> {
+        silence();
+        let stderr = '';
+        vi.spyOn(process.stderr, 'write').mockImplementation(text => { stderr += String(text); return true; });
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const before = process.exitCode;
+        await main(['node', 'langbite', ...args]);
+        const code = Number(process.exitCode ?? 0);
+        process.exitCode = before;
+        stderr += vi.mocked(console.error).mock.calls.map(call => String(call[0])).join('\n');
+        return { code, stderr };
+    }
+
+    test.each([
+        ['thiếu file', ['validate']],
+        ['lệnh lạ', ['frobnicate']],
+        ['tùy chọn lạ', ['generate', VALID_EXAMPLE, '--bogus']],
+        ['thừa đối số', ['validate', VALID_EXAMPLE, 'extra']],
+        ['không có lệnh', []]
+    ])('sai cách dùng (%s) → 2', async (_name, args) => {
+        expect((await runCli(...args)).code).toBe(EXIT_USAGE);
+    });
+
+    test('--help và --version → 0', async () => {
+        expect((await runCli('--help')).code).toBe(EXIT_OK);
+        expect((await runCli('--version')).code).toBe(EXIT_OK);
+    });
+
+    test('đường dẫn sai → 2, thông báo ngắn, không có stack trace', async () => {
+        const directory = path.join(tmpDir, 'folder.lb');
+        fs.mkdirSync(directory, { recursive: true });
+        const file = path.join(tmpDir, 'not-a-folder');
+        fs.writeFileSync(file, 'keep');
+        for (const args of [['validate', directory], ['generate', VALID_EXAMPLE, '-d', file], ['generate', VALID_EXAMPLE, '-d', path.join(file, 'sub')]]) {
+            const { code, stderr } = await runCli(...args);
+            expect(code).toBe(EXIT_USAGE);
+            expect(stderr).not.toMatch(/Lỗi nội bộ|\n\s+at /);
+            expect(stderr.trim()).not.toBe('');
+        }
+        expect(fs.readFileSync(file, 'utf-8')).toBe('keep');
     });
 
     test('hằng số exit code phân biệt lỗi mô hình và lỗi sử dụng', () => {

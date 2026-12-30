@@ -12,11 +12,13 @@ from .base import LLMConfigurationError, LLMService
 from .providers import (
     DEFAULT_TIMEOUT,
     HuggingFaceLLMService,
+    HuggingFaceTextService,
     MockHint,
     MockLLMService,
     MockMode,
     OllamaLLMService,
     OpenAILLMService,
+    ReplicateLLMService,
 )
 
 
@@ -111,7 +113,17 @@ def _huggingface(config: LLMConfig, options: ServiceOptions) -> LLMService:
     return HuggingFaceLLMService(config, timeout=options.timeout, transport=options.transport)
 
 
+def _huggingface_text(config: LLMConfig, options: ServiceOptions) -> LLMService:
+    return HuggingFaceTextService(config, timeout=options.timeout, transport=options.transport)
+
+
+def _replicate(config: LLMConfig, options: ServiceOptions) -> LLMService:
+    return ReplicateLLMService(config, timeout=options.timeout, transport=options.transport)
+
+
+register_provider("replicate", _replicate)
 register_provider("ollama", _ollama)
 register_provider("openai", _openai)
 register_provider("huggingface", _huggingface)
 register_provider("hf", _huggingface)
+register_provider("huggingface-text", _huggingface_text)

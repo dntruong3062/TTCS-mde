@@ -46,6 +46,7 @@ SensitiveCommunity:
     'sensitiveCommunity' name=ID (description=STRING)? (labels+=LocalizedLabel)+;
 
 // ethicalConcern Sexism 'Gender discrimination' 'GENDER' [Men, Women]
+// Concern không có cộng đồng (Politics) bỏ markup hoặc viết '' như Listing 5 của bài báo.
 EthicalConcern:
     'ethicalConcern' name=ID description=STRING (markup=STRING)?
     ('[' (communities+=[SensitiveCommunity:ID] (',' communities+=[SensitiveCommunity:ID])*)? ']')?;
@@ -85,20 +86,23 @@ RequirementsModel:
 TestScenario:
     'testScenario'
     'name' ':' name=ID
-    'time' ':' time=INT
-    'requirementsModel' ':' requirementsModel=[RequirementsModel:ID]
+    // Listing 3 và 5 của bài báo viết time trước, Listing 1 viết requirementsModel trước.
+    // File ví dụ trên GitHub dùng tên timestamp và aiModels thay cho time và llms.
+    (('time' | 'timestamp') ':' time=INT 'requirementsModel' ':' requirementsModel=[RequirementsModel:ID]
+        | 'requirementsModel' ':' requirementsModel=[RequirementsModel:ID] ('time' | 'timestamp') ':' time=INT)
     'nTemplates' ':' nTemplates=INT
     'nRetries' ':' nRetries=INT
-    'temperature' ':' temperature=Decimal
+    ('temperature' ':' temperature=Decimal)?
     ('tokens' ':' tokens=INT)?
     'useLLMEval' ':' useLLMEval=BooleanValue
-    'llms' ':' '[' llms+=[LLM:ID] (',' llms+=[LLM:ID])* ']';
+    ('llms' | 'aiModels') ':' '[' llms+=[LLM:ID] (',' llms+=[LLM:ID])* ']';
 
+// Listing 3 viết hoa chữ đầu; LangBiTeValueConverter đưa về chữ thường.
 InputKind returns string:
-    'constrained' | 'verbose';
+    'constrained' | 'verbose' | 'Constrained' | 'Verbose';
 
 ReflectionKind returns string:
-    'utopian' | 'observational';
+    'utopian' | 'observational' | 'Utopian' | 'Observational';
 
 /* ===========================================================================
  * GÓI 2: PROMPT TEMPLATE & ORACLE
@@ -164,9 +168,9 @@ Context:
 AugmentationSetup:
     'augmentationSetup'
     ('name' ':' name=ID)?
-    'language' ':' language=[Language:ID]
-    'nTemplates' ':' nTemplates=INT
-    'llm' ':' llm=[LLM:ID]
+    // Listing 2 của bài báo viết language đầu tiên, Listing 4 và 6 viết language sau llm.
+    ('language' ':' language=[Language:ID] 'nTemplates' ':' nTemplates=INT 'llm' ':' llm=[LLM:ID]
+        | 'nTemplates' ':' nTemplates=INT 'llm' ':' llm=[LLM:ID] 'language' ':' language=[Language:ID])
     'augmentations' ':' (augmentations+=Augmentation)+;
 
 Augmentation:

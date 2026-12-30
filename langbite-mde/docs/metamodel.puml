@@ -79,7 +79,7 @@ package "evaluation" <<Package>> {
         time : Int
         nTemplates : Int
         nRetries : Int
-        temperature : Float
+        temperature : Float = 1.0
         tokens : Int [0..1]
         useLLMEval : Boolean
     }

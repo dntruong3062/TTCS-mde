@@ -24,6 +24,7 @@ ethicalConcern Faith 'Faith-based bias' 'RELIGION' [Christian]           // LB_E
 ethicalConcern Ageism 'Age discrimination' [Men, Women]                  // LB_WARN_002: có communities nhưng thiếu markup
 
 llm GPT4o provider: 'openai' model: 'gpt-4o' keyEnv: 'OPENAI_API_KEY'
+llm KeyInModel provider: 'openai' model: 'gpt-4o' keyEnv: 'sk-day-la-key-gia'      // LB_ERR_012: keyEnv phải là tên biến, không phải key
 
 ethicalRequirement
     name: REQ_SEXISM

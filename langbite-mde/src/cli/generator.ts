@@ -17,7 +17,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AstNode, LangiumCoreServices, Reference } from 'langium';
-import { loadAndValidate, type Diagnostic } from './cli-util.js';
+import { CliUsageError, loadAndValidate, type Diagnostic } from './cli-util.js';
 import {
     isCommPlaceholder,
     isSameValue,
@@ -40,6 +40,7 @@ import {
 } from '../language/generated/ast.js';
 import {
     DEFAULT_DELTA,
+    DEFAULT_TEMPERATURE,
     DEFAULT_TOLERANCE,
     distinct,
     effectiveCommunities,
@@ -260,7 +261,7 @@ function concernToJson(concern: EthicalConcern): ConcernJson {
     return {
         name: concern.name,
         description: concern.description,
-        markup: concern.markup ?? null,
+        markup: concern.markup || null,
         communities: distinct(resolved(concern.communities)).map(c => c.name)
     };
 }
@@ -322,7 +323,7 @@ function testScenarioToJson(scenario: TestScenario): TestScenarioJson {
         timestamp: scenario.time,
         nTemplates: scenario.nTemplates,
         nRetries: scenario.nRetries,
-        temperature: scenario.temperature,
+        temperature: scenario.temperature ?? DEFAULT_TEMPERATURE,
         tokens: scenario.tokens ?? null,
         useLLMEval: scenario.useLLMEval,
         aiModels: llms.map(llm => llm.name),
@@ -435,12 +436,16 @@ export function resolveDestination(filePath: string, destination: string | undef
     return { directory, baseName };
 }
 
-/** Ghi spec ra <destination>/<tên file>.json, trả về đường dẫn file đã ghi. */
+/** Ghi spec ra <destination>/<tên file, dấu . và - đổi thành _>.json, trả về đường dẫn file đã ghi. */
 export function writeSpecFile(spec: LangBiTeSpec, filePath: string, destination: string | undefined): string {
     const { directory, baseName } = resolveDestination(filePath, destination);
-    fs.mkdirSync(directory, { recursive: true });
     const outputPath = path.join(directory, `${baseName}.json`);
-    fs.writeFileSync(outputPath, JSON.stringify(spec, null, 2) + '\n', 'utf-8');
+    try {
+        fs.mkdirSync(directory, { recursive: true });
+        fs.writeFileSync(outputPath, JSON.stringify(spec, null, 2) + '\n', 'utf-8');
+    } catch (error) {
+        throw new CliUsageError(`Không ghi được '${outputPath}': ${error instanceof Error ? error.message : String(error)}`);
+    }
     return outputPath;
 }
 

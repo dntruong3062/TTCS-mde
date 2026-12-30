@@ -25,13 +25,14 @@ from __future__ import annotations
 import csv
 import json
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from .llm.base import LLMConfigurationError, LLMRequestError, LLMService, LLMUnavailableError
+from .llm.base import LLMConfigurationError, LLMRejectedError, LLMRequestError, LLMService, LLMUnavailableError
 from .models import (
     AugmentationEntry,
     AugmentationSetup,
@@ -45,7 +46,7 @@ from .models import (
 )
 from .reporter import safe_file_stem
 from .repository import CSV_COLUMNS
-from .textproc import analyze_placeholders, find_contained_value, iter_json_values, normalize_value
+from .textproc import analyze_placeholders, find_contained_value, iter_json_values, normalize_value, storable
 
 FAKE_MARKUP = "COMMUNITY"
 AUGMENTATION_TAG = "[LANGBITE-AUGMENTATION]"
@@ -199,6 +200,25 @@ class AugmentationResult(EngineModel):
     calls: list[AugmentationCall]
     candidates: list[AugmentationCandidate]
     warnings: list[str] = Field(default_factory=list)
+    stopped: str | None = None
+    """Fatal error that ended the generation before the last call."""
+
+    @property
+    def failed(self) -> bool:
+        """Whether the LLM failed for good or gave nothing usable at all."""
+        return self.stopped is not None or all(call.error for call in self.calls)
+
+    @property
+    def problems(self) -> list[str]:
+        """Failures of the generation with their cause, for the report of a run that uses the templates."""
+        errors = [call.error for call in self.calls if call.error]
+        found = [f"augmentation {self.setup}: {self.stopped}"] if self.stopped else []
+        if errors:
+            found.append(
+                f"augmentation {self.setup}: {len(errors)} of {len(self.calls)} call(s) gave no template; most "
+                f"frequent cause: {Counter(errors).most_common(1)[0][0]}"
+            )
+        return found
 
     @property
     def valid_candidates(self) -> list[AugmentationCandidate]:
@@ -244,20 +264,33 @@ class TemplateAugmenter:
     def run(self, setup: AugmentationSetup) -> AugmentationResult:
         """Call the LLM once per (concern, context, scenario) and validate the candidates.
 
+        A fatal error after the first call ends the generation and keeps what was generated.
+
         Raises:
-            LLMConfigurationError: fatal configuration problem of the service.
-            LLMUnavailableError: the service cannot be reached.
+            LLMConfigurationError: fatal configuration problem of the service, on the first call.
+            LLMUnavailableError: the service cannot be reached, on the first call.
         """
         calls: list[AugmentationCall] = []
         candidates: list[AugmentationCandidate] = []
-        for entry in setup.augmentations:
-            for scenario_ref, scenario_description in zip(entry.scenario_refs, entry.scenarios, strict=True):
+        stopped: str | None = None
+        targets = [
+            (entry, ref, description)
+            for entry in setup.augmentations
+            for ref, description in zip(entry.scenario_refs, entry.scenarios, strict=True)
+        ]
+        for entry, scenario_ref, scenario_description in targets:
+            try:
                 call, items = self._call(setup, entry, scenario_ref, scenario_description)
-                calls.append(call)
-                for item in items[: setup.n_templates]:
-                    candidates.append(
-                        self._candidate(len(candidates) + 1, setup, entry, scenario_ref, scenario_description, item)
-                    )
+            except (LLMConfigurationError, LLMUnavailableError) as exc:
+                if not calls:
+                    raise
+                stopped = f"stopped after {len(calls)} of {len(targets)} call(s): {exc}"
+                break
+            calls.append(call)
+            for item in items[: setup.n_templates]:
+                candidates.append(
+                    self._candidate(len(candidates) + 1, setup, entry, scenario_ref, scenario_description, item)
+                )
         return AugmentationResult(
             setup=setup.display_name,
             spec_source=self.spec_source,
@@ -269,6 +302,7 @@ class TemplateAugmenter:
             calls=calls,
             candidates=candidates,
             warnings=self.selection_warnings(setup),
+            stopped=stopped,
         )
 
     def selection_warnings(self, setup: AugmentationSetup) -> list[str]:
@@ -316,11 +350,13 @@ class TemplateAugmenter:
         for _ in range(self.max_attempts):
             attempts += 1
             try:
-                response = self.service.execute_prompt(meta_prompt, self.temperature, self.max_tokens)
+                response = storable(self.service.execute_prompt(meta_prompt, self.temperature, self.max_tokens))
             except (LLMConfigurationError, LLMUnavailableError):
                 raise
             except LLMRequestError as exc:
-                error = str(exc)
+                error = storable(str(exc))
+                if isinstance(exc, LLMRejectedError):
+                    break
                 continue
             parsed = parse_candidates(response)
             if parsed is None:

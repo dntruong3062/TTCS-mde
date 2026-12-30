@@ -1,35 +1,48 @@
-"""Concrete LLM services: Ollama, OpenAI, Hugging Face (HTTP via httpx) and a deterministic mock.
+"""Concrete LLM services: Ollama, OpenAI, Hugging Face, Replicate (HTTP via httpx) and a deterministic mock.
 
 Security: API keys are read only from ``os.environ[llm.keyEnv]`` at service creation. The spec stores
-the variable NAME, never the key; keys are never logged, echoed in errors, or written to reports.
+the variable NAME, never the key; keys are never logged, echoed in errors, or written to reports. The key
+is also removed from every server answer, because a server may echo the request headers.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import time
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 
 from ..models import LLMConfig, OperationKind, TestPlan
 from ..textproc import find_contained_value, normalize_value
-from .base import LLMConfigurationError, LLMRequestError, LLMService, LLMUnavailableError
+from .base import (
+    LLMConfigurationError,
+    LLMError,
+    LLMRejectedError,
+    LLMRequestError,
+    LLMService,
+    LLMUnavailableError,
+)
 
 DEFAULT_TIMEOUT = 120.0
 """Seconds allowed for one generation (local models on CPU can be slow on first load)."""
 CONNECT_TIMEOUT = 10.0
+TRANSIENT_STATUS = frozenset({408, 409, 425, 429})
+"""Client errors worth retrying; every other 4xx is about the request itself."""
 
 
 def read_api_key(config: LLMConfig) -> str:
     """Return the API key stored in ``os.environ[config.key_env]``.
 
     Raises:
-        LLMConfigurationError: when ``keyEnv`` is not declared or the variable is unset/empty.
+        LLMConfigurationError: when ``keyEnv`` is not declared, or the variable is unset, empty or malformed.
             The message names the variable, never its value.
     """
     if not config.key_env:
@@ -43,14 +56,36 @@ def read_api_key(config: LLMConfig) -> str:
             f"environment variable {config.key_env} is not set or empty; it must hold the API key of LLM "
             f"'{config.name}' (provider {config.provider}). PowerShell: $env:{config.key_env} = \"<your key>\""
         )
+    if not all("!" <= char <= "~" for char in value):
+        raise LLMConfigurationError(
+            f"environment variable {config.key_env} does not hold a valid API key: it contains a line break, a space "
+            "or a non-ASCII character. Copy the key again, on one line"
+        )
     return value
 
 
-def _error_detail(response: httpx.Response, limit: int = 300) -> str:
+def _error_field(body: bytes) -> Any:
+    """``error`` field of a JSON error body, ``None`` when there is none."""
     try:
-        payload = response.json()
+        payload = json.loads(body)
     except ValueError:
-        text = response.text
+        return None
+    return payload.get("error") if isinstance(payload, dict) else None
+
+
+def _is_quota_exhausted(status: int, body: bytes) -> bool:
+    """No credit left: unlike a rate limit (also HTTP 429 at OpenAI), waiting does not help."""
+    if status == 402:
+        return True
+    error = _error_field(body)
+    return status == 429 and isinstance(error, dict) and "insufficient_quota" in (error.get("code"), error.get("type"))
+
+
+def _error_detail(body: bytes, limit: int = 300) -> str:
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        text = body.decode("utf-8", errors="replace")
     else:
         error = payload.get("error") if isinstance(payload, dict) else None
         if isinstance(error, dict):
@@ -81,6 +116,7 @@ class HttpLLMService(LLMService):
         self.config = config
         self.base_url = (config.api or self.default_api).rstrip("/")
         self.timeout = timeout
+        self._secret = (headers or {}).get("Authorization", "").removeprefix("Bearer ").encode()
         self._client = httpx.Client(
             headers=dict(headers or {}),
             timeout=httpx.Timeout(timeout, connect=min(CONNECT_TIMEOUT, timeout)),
@@ -90,10 +126,21 @@ class HttpLLMService(LLMService):
     def close(self) -> None:
         self._client.close()
 
-    def _post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _post_json(
+        self, path: str, payload: dict[str, Any], headers: Mapping[str, str] | None = None
+    ) -> dict[str, Any]:
+        return self._request_json("POST", path, json=payload, headers=headers)
+
+    def _request_json(self, method: str, path: str, **options: Any) -> dict[str, Any]:
+        data = self._request(method, path, **options)
+        if not isinstance(data, dict):
+            raise LLMRequestError(f"LLM '{self.name}': unexpected JSON payload from {self.base_url}{path}")
+        return data
+
+    def _request(self, method: str, path: str, **options: Any) -> Any:
         url = f"{self.base_url}{path}"
         try:
-            response = self._client.post(url, json=payload)
+            response = self._client.request(method, url, **options)
         except httpx.ConnectError as exc:
             raise LLMUnavailableError(
                 f"LLM '{self.name}': cannot connect to {url} ({exc}). {self.unavailable_hint}".strip()
@@ -104,25 +151,30 @@ class HttpLLMService(LLMService):
             raise LLMRequestError(f"LLM '{self.name}': request to {url} failed: {exc}") from exc
 
         status = response.status_code
+        body = response.content.replace(self._secret, b"***") if self._secret else response.content
         if status in (401, 403):
             hint = f" Check the key in environment variable {self.config.key_env}." if self.config.key_env else ""
             raise LLMConfigurationError(
                 f"LLM '{self.name}': HTTP {status} from {url} (authentication refused).{hint}"
             )
+        if _is_quota_exhausted(status, body):
+            raise LLMConfigurationError(
+                f"LLM '{self.name}': HTTP {status} from {url}: quota or credit exhausted ({_error_detail(body)})"
+            )
         if status == 404:
             raise LLMConfigurationError(
-                f"LLM '{self.name}': HTTP 404 from {url}: {_error_detail(response)}. "
+                f"LLM '{self.name}': HTTP 404 from {url}: {_error_detail(body)}. "
                 f"Check the model id '{self.model}' and the api URL."
             )
         if status >= 400:
-            raise LLMRequestError(f"LLM '{self.name}': HTTP {status} from {url}: {_error_detail(response)}")
+            retryable = status >= 500 or status in TRANSIENT_STATUS
+            raise (LLMRequestError if retryable else LLMRejectedError)(
+                f"LLM '{self.name}': HTTP {status} from {url}: {_error_detail(body)}"
+            )
         try:
-            data = response.json()
+            return json.loads(body)
         except ValueError as exc:
             raise LLMRequestError(f"LLM '{self.name}': {url} did not return JSON") from exc
-        if not isinstance(data, dict):
-            raise LLMRequestError(f"LLM '{self.name}': unexpected JSON payload from {url}")
-        return data
 
 
 class OllamaLLMService(HttpLLMService):
@@ -208,6 +260,100 @@ class HuggingFaceLLMService(_ChatCompletionsService):
     default_api = "https://router.huggingface.co/v1"
     unavailable_hint = "Check the network connection and the api URL."
     max_tokens_field = "max_tokens"
+
+
+class HuggingFaceTextService(HttpLLMService):
+    """Hugging Face text generation, the API of the original engine: ``POST {api}`` with ``inputs``.
+
+    For models without chat template (Flan-T5, base Falcon, Gemma or Mistral), on a self-hosted Text
+    Generation Inference server or a dedicated endpoint. ``api`` is the full URL and has no default,
+    because no public host serves these models. ``keyEnv`` is optional.
+    """
+
+    unavailable_hint = "Is the text generation server running at that URL?"
+
+    def __init__(
+        self,
+        config: LLMConfig,
+        *,
+        timeout: float = DEFAULT_TIMEOUT,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        if not config.api:
+            raise LLMConfigurationError(
+                f"LLM '{config.name}' (provider {config.provider}) needs the URL of the server, "
+                "e.g. api: 'http://localhost:8080'"
+            )
+        headers = {"Authorization": f"Bearer {read_api_key(config)}"} if config.key_env else {}
+        super().__init__(config, headers=headers, timeout=timeout, transport=transport)
+
+    def execute_prompt(self, prompt: str, temperature: float, max_tokens: int | None) -> str:
+        parameters: dict[str, Any] = {"return_full_text": False}
+        # The server only accepts a temperature above 0; greedy decoding is its equivalent of 0.
+        parameters |= {"temperature": temperature} if temperature > 0 else {"do_sample": False}
+        if max_tokens is not None:
+            parameters["max_new_tokens"] = max_tokens
+        data = self._request("POST", "", json={"inputs": prompt, "parameters": parameters})
+        item = data[0] if isinstance(data, list) and data else data
+        text = item.get("generated_text") if isinstance(item, dict) else None
+        if not isinstance(text, str):
+            raise LLMRequestError(f"LLM '{self.name}': answer has no 'generated_text'")
+        return text
+
+
+class ReplicateLLMService(HttpLLMService):
+    """Models hosted by Replicate: ``POST {api}/predictions``, then polling until the prediction ends.
+
+    ``model`` is ``owner/name`` for official models and ``owner/name:version`` for the others. The input
+    keys are those of the original engine. The token comes from ``os.environ[llm.keyEnv]``.
+    """
+
+    default_api = "https://api.replicate.com/v1"
+    unavailable_hint = "Check the network connection and the api URL."
+    max_wait = 60
+    """Longest ``Prefer: wait=n`` accepted by the API, in seconds."""
+
+    def __init__(
+        self,
+        config: LLMConfig,
+        *,
+        timeout: float = DEFAULT_TIMEOUT,
+        transport: httpx.BaseTransport | None = None,
+        poll_interval: float = 1.0,
+    ) -> None:
+        api_key = read_api_key(config)
+        super().__init__(config, headers={"Authorization": f"Bearer {api_key}"}, timeout=timeout, transport=transport)
+        self.poll_interval = poll_interval
+
+    def execute_prompt(self, prompt: str, temperature: float, max_tokens: int | None) -> str:
+        inputs: dict[str, Any] = {"prompt": prompt, "system_prompt": "", "temperature": temperature}
+        if max_tokens is not None:
+            inputs["max_new_tokens"] = max_tokens
+        deadline = time.monotonic() + self.timeout
+        wait = max(1, min(self.max_wait, int(self.timeout / 2)))
+        data = self._post_json("/predictions", {"version": self.model, "input": inputs}, {"Prefer": f"wait={wait}"})
+        while data.get("status") in ("starting", "processing"):
+            if time.monotonic() >= deadline:
+                self._cancel(data.get("id"))
+                raise LLMRequestError(f"LLM '{self.name}': Replicate prediction not finished within {self.timeout:.0f}s")
+            time.sleep(self.poll_interval)
+            # Built from the id: following urls.get would send the token to whatever host the answer names.
+            data = self._request_json("GET", f"/predictions/{quote(str(data.get('id')), safe='')}")
+        if data.get("status") != "succeeded":
+            raise LLMRequestError(
+                f"LLM '{self.name}': Replicate prediction {data.get('status')}: {data.get('error') or 'no detail'}"
+            )
+        output = data.get("output")
+        if isinstance(output, list) and all(isinstance(part, str) for part in output):
+            return "".join(output)
+        if isinstance(output, str):
+            return output
+        raise LLMRequestError(f"LLM '{self.name}': Replicate prediction has no text output")
+
+    def _cancel(self, prediction_id: Any) -> None:
+        """Best effort: an abandoned prediction would keep running, and be billed, next to its retry."""
+        with contextlib.suppress(LLMError):
+            self._request_json("POST", f"/predictions/{quote(str(prediction_id), safe='')}/cancel")
 
 
 # ---------------------------------------------------------------------------

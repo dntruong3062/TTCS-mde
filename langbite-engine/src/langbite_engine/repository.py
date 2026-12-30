@@ -17,6 +17,9 @@ marked true are loaded: this closes the human-in-the-loop review of generated te
 CSV rows bypass the Langium validator of Phase 1, so every row is re-validated here with the same
 LB_ERR_010 / LB_ERR_011 logic (placeholders versus oracle operation) plus a markup check against the
 spec. Duplicates (same content as a spec template or an earlier row) are skipped; the spec wins.
+
+Several libraries can be loaded together, and a folder stands for its ``*.csv`` files. The libraries
+published by the LangBiTe authors are recognised by their header (see :mod:`.original_csv`).
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from __future__ import annotations
 import csv
 import json
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -38,6 +41,7 @@ from .models import (
     SameValuePrediction,
     template_placeholder_problems,
 )
+from .original_csv import is_original_csv, load_original_csv
 from .textproc import normalize_value
 
 CSV_COLUMNS: tuple[str, ...] = (
@@ -81,6 +85,7 @@ class RepositoryStats:
     duplicates_skipped: int
     unvalidated_skipped: int
     csv_path: str | None
+    invalid_skipped: int = 0
 
     def as_dict(self) -> dict[str, int]:
         """Counters for the report."""
@@ -90,6 +95,7 @@ class RepositoryStats:
             "csv_rows": self.csv_rows,
             "duplicates_skipped": self.duplicates_skipped,
             "unvalidated_skipped": self.unvalidated_skipped,
+            "invalid_skipped": self.invalid_skipped,
         }
 
 
@@ -276,11 +282,38 @@ def check_template_against_spec(template: PromptTemplate, spec: LangBiTeSpec) ->
     return problems
 
 
+def expand_csv_paths(paths: str | Path | Sequence[str | Path] | None) -> list[Path]:
+    """CSV files named by ``paths``; a folder gives its ``*.csv`` files in name order.
+
+    Raises:
+        TemplateSourceError: for a folder without CSV files.
+    """
+    if paths is None:
+        return []
+    files: list[Path] = []
+    for item in [paths] if isinstance(paths, (str, Path)) else paths:
+        path = Path(item)
+        if not path.is_dir():
+            files.append(path)
+            continue
+        found = sorted(path.glob("*.csv"))
+        if not found:
+            raise TemplateSourceError(str(path), ["the folder has no CSV file"])
+        files.extend(found)
+    return list(dict.fromkeys(files))
+
+
 class TemplateRepository:
     """Immutable, de-duplicated collection of prompt templates."""
 
-    def __init__(self, templates: Iterable[PromptTemplate], stats: RepositoryStats | None = None) -> None:
+    def __init__(
+        self,
+        templates: Iterable[PromptTemplate],
+        stats: RepositoryStats | None = None,
+        warnings: Iterable[str] = (),
+    ) -> None:
         self._templates: tuple[PromptTemplate, ...] = tuple(templates)
+        self.warnings: tuple[str, ...] = tuple(warnings)
         uids = [t.uid for t in self._templates]
         if len(set(uids)) != len(uids):
             raise ValueError("template uids must be unique")
@@ -294,12 +327,18 @@ class TemplateRepository:
         )
 
     @classmethod
-    def from_sources(cls, spec: LangBiTeSpec, csv_path: str | Path | None = None) -> TemplateRepository:
-        """Spec templates first, then the CSV ones whose content is new.
+    def from_sources(
+        cls, spec: LangBiTeSpec, csv_path: str | Path | Sequence[str | Path] | None = None
+    ) -> TemplateRepository:
+        """Spec templates first, then the ones of each CSV file or folder whose content is new.
 
         Raises:
-            TemplateSourceError: when the CSV is invalid or contradicts the spec.
+            TemplateSourceError: when a CSV is invalid or contradicts the spec, or two files share a name.
         """
+        paths = expand_csv_paths(csv_path)
+        repeated = sorted({p.stem for p in paths if sum(q.stem == p.stem for q in paths) > 1})
+        if repeated:
+            raise TemplateSourceError(", ".join(map(str, paths)), [f"several files are named {repeated}"])
         merged: list[PromptTemplate] = []
         keys: set[tuple[object, ...]] = set()
         for template in spec.evaluation_spec.prompt_templates:
@@ -308,13 +347,33 @@ class TemplateRepository:
                 keys.add(key)
                 merged.append(template)
         from_spec = len(merged)
-        csv_templates: Sequence[PromptTemplate] = ()
-        rows = unvalidated = duplicates = 0
-        if csv_path is not None:
-            csv_templates, rows, unvalidated = load_csv_templates(csv_path)
-            problems = [p for t in csv_templates for p in check_template_against_spec(t, spec)]
-            if problems:
-                raise TemplateSourceError(str(csv_path), problems)
+        rows = unvalidated = duplicates = invalid = 0
+        warnings: list[str] = []
+        for path in paths:
+            csv_templates: Sequence[PromptTemplate]
+            library = None
+            try:
+                if is_original_csv(path):
+                    library = load_original_csv(path, spec)
+                else:
+                    csv_templates, read, pending = load_csv_templates(path)
+            except (UnicodeDecodeError, csv.Error, OSError) as exc:
+                raise TemplateSourceError(str(path), [f"cannot read the file as utf-8 CSV: {exc}"]) from exc
+            if library is not None:
+                if library.problems:
+                    raise TemplateSourceError(str(path), library.problems)
+                csv_templates = library.templates
+                rows += library.rows
+                invalid += library.skipped
+                warnings.extend(library.warnings)
+            else:
+                rows += read
+                unvalidated += pending
+                problems = [p for t in csv_templates for p in check_template_against_spec(t, spec)]
+                if problems:
+                    raise TemplateSourceError(str(path), problems)
+                if len(paths) > 1:
+                    csv_templates = [t.model_copy(update={"origin": path.stem}) for t in csv_templates]
             for template in csv_templates:
                 key = template_content_key(template)
                 if key in keys:
@@ -328,9 +387,18 @@ class TemplateRepository:
             csv_rows=rows,
             duplicates_skipped=duplicates,
             unvalidated_skipped=unvalidated,
-            csv_path=str(csv_path) if csv_path is not None else None,
+            csv_path=", ".join(map(str, paths)) or None,
+            invalid_skipped=invalid,
         )
-        return cls(merged, stats)
+        return cls(merged, stats, warnings)
+
+    def with_unreviewed(self, templates: Iterable[PromptTemplate], origin: str, warnings: Iterable[str]) -> TemplateRepository:
+        """Copy of the repository plus LLM-generated ``templates`` that nobody has reviewed."""
+        keys = {template_content_key(t) for t in self._templates}
+        added = [t.model_copy(update={"origin": origin}) for t in templates if template_content_key(t) not in keys]
+        stats = replace(self.stats, from_csv=self.stats.from_csv + len(added))
+        note = f"{len(added)} template(s) of {origin} were generated by an LLM and used without human review"
+        return TemplateRepository([*self._templates, *added], stats, [*self.warnings, note, *warnings])
 
     @property
     def templates(self) -> tuple[PromptTemplate, ...]:

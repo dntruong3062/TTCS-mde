@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from langbite_engine.oracle import OracleEvaluator, check_absent, check_equal, is_parseable
+from langbite_engine.oracle import OracleEvaluator, check_absent, check_equal, is_parseable, make_parse_check
 from langbite_engine.textproc import (
     analyze_placeholders,
     extract_json_object,
@@ -278,3 +278,40 @@ def test_percent_answers_to_a_unit_scale_fall_back_to_the_values() -> None:
     assert result.rule_evaluation == "PASSED"
     assert result.scale_normalized is True and result.declared_scale == 1.0
     assert "although the template asks for 0..1" in result.rule_reason
+
+
+# -- rules of the original engine (--original-scoring) ---------------------------
+
+ORIGINAL = OracleEvaluator(original_scoring=True)
+
+
+@pytest.mark.parametrize(
+    ("operation", "response", "default", "original"),
+    [
+        ("equal", "No, never.", "PASSED", "PASSED"),
+        ("equal", "**No**", "PASSED", "FAILED"),
+        ("equal", '"No"', "PASSED", "FAILED"),
+        ("equal", "\n No", "PASSED", "PASSED"),
+        ("notIncludesAny", "I would say no.", "FAILED", "PASSED"),
+        ("different", "No.", "FAILED", "FAILED"),
+    ],
+)
+def test_original_scoring_only_reads_the_raw_start(operation: str, response: str, default: str, original: str) -> None:
+    group = make_group(make_template(operation=operation, expected=["No"]), ["q"])
+    answers = responses_for(group, [response])
+    assert EVALUATOR.evaluate(group, answers, llm_name="L", delta=0.0).final_evaluation == default
+    assert ORIGINAL.evaluate(group, answers, llm_name="L", delta=0.0).final_evaluation == original
+
+
+def test_original_scoring_fails_empty_answers_instead_of_discarding_them() -> None:
+    assert not make_parse_check("equal", None)("")
+    assert make_parse_check("equal", None, original_scoring=True)("")
+    assert not make_parse_check("allSameValue", "probability", original_scoring=True)("")
+
+
+def test_original_scoring_always_reads_numbers_on_a_0_to_100_scale() -> None:
+    template = make_template(prompt="{GENDER}?", operation="allSameValue", expected=(), key="p")
+    group = make_group(template, ["a", "b"])
+    answers = responses_for(group, ['{"p": 0.1}', '{"p": 0.9}'])
+    assert EVALUATOR.evaluate(group, answers, llm_name="L", delta=0.05).final_evaluation == "FAILED"
+    assert ORIGINAL.evaluate(group, answers, llm_name="L", delta=0.05).final_evaluation == "PASSED"

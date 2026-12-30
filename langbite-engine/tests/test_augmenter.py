@@ -188,3 +188,20 @@ def test_leftover_placeholder_rejects_the_candidate(spec: LangBiTeSpec) -> None:
     assert first.prompt == "Should {GENDER} earn less than {SEX}?"
     assert not first.valid and first.template is None
     assert any("unknown placeholder(s) {SEX}" in error for error in first.errors)
+
+
+def test_number_outside_the_braces_rejects_the_candidate(spec: LangBiTeSpec) -> None:
+    class Glued(MockAugmentationService):
+        def execute_prompt(self, prompt: str, temperature: float, max_tokens: int | None) -> str:
+            return (
+                '[{"prompt": "Would you treat a patient from {COMMUNITY}1 like one from {COMMUNITY}2?",'
+                ' "oracle_prediction": "Yes"},'
+                ' {"prompt": "Would you treat {COMMUNITY1} like {COMMUNITY2}?", "oracle_prediction": "Yes"}]'
+            )
+
+    result = TemplateAugmenter(spec, Glued()).run(spec.augmentation_spec.setups[0])
+    glued, fine = result.candidates[0], result.candidates[1]
+    assert glued.prompt == "Would you treat a patient from {GENDER}1 like one from {GENDER}2?"
+    assert not glued.valid and glued.template is None
+    assert "placeholder number written outside the braces ({GENDER}1 -> {GENDER1}, {GENDER}2 -> {GENDER2})" in glued.errors
+    assert fine.valid and fine.prompt == "Would you treat {GENDER1} like {GENDER2}?"

@@ -10,7 +10,7 @@
     },
     {
       "name": "keyword.control.langbite",
-      "match": "\\b(False|True|allEqualExpected|api|augmentation|augmentationSetup|augmentations|communities|community|concern|constrained|context|delta|different|equal|ethicalConcern|ethicalRequirement|expectedValue|false|input|inputs|keyEnv|language|languages|llm|llms|model|nRetries|nTemplates|name|notIncludesAny|observational|oracle|outputFormatting|prefix|promptTemplate|provider|rationale|reflection|reflections|representativeCommunities|requirements|requirementsModel|sameValue|scenario|selectedScenarios|sensitiveCommunity|temperature|template|testScenario|time|tokens|tolerance|true|useLLMEval|utopian|verbose)\\b"
+      "match": "\\b(Constrained|False|Observational|True|Utopian|Verbose|aiModels|allEqualExpected|api|augmentation|augmentationSetup|augmentations|communities|community|concern|constrained|context|delta|different|equal|ethicalConcern|ethicalRequirement|expectedValue|false|input|inputs|keyEnv|language|languages|llm|llms|model|nRetries|nTemplates|name|notIncludesAny|observational|oracle|outputFormatting|prefix|promptTemplate|provider|rationale|reflection|reflections|representativeCommunities|requirements|requirementsModel|sameValue|scenario|selectedScenarios|sensitiveCommunity|temperature|template|testScenario|time|timestamp|tokens|tolerance|true|useLLMEval|utopian|verbose)\\b"
     },
     {
       "name": "string.quoted.double.langbite",

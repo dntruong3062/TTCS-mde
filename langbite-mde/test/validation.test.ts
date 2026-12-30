@@ -1,5 +1,5 @@
 /**
- * Kiểm chứng từng luật well-formedness (LB_ERR_001..011, LB_WARN_001..005).
+ * Kiểm chứng từng luật well-formedness (LB_ERR_001..012, LB_WARN_001..005).
  * Mỗi luật có ít nhất một test case PASS (mô hình thỏa luật, không có diagnostic mã đó)
  * và một test case FAIL (mô hình vi phạm, diagnostic đúng mã, đúng mức độ, đúng vị trí).
  */
@@ -44,9 +44,9 @@ describe('Mô hình cơ sở', () => {
         expect(diagnosticsOf(doc), dump(doc)).toHaveLength(0);
     });
 
-    test('Danh mục luật có đủ 16 mã và mỗi mã ánh xạ tới ít nhất một invariant OCL', () => {
+    test('Danh mục luật có đủ 17 mã và mỗi mã ánh xạ tới ít nhất một invariant OCL', () => {
         expect(LB_RULES.map(r => r.code)).toEqual(Object.values(LBCode));
-        expect(LB_RULES).toHaveLength(16);
+        expect(LB_RULES).toHaveLength(17);
         for (const rule of LB_RULES) {
             expect(rule.ocl.length).toBeGreaterThan(0);
             // tiền tố mã khớp mức độ: LB_ERR_* là error, LB_WARN_* là warning
@@ -113,6 +113,12 @@ describe('LB_ERR_002: markup duy nhất và đúng định dạng', () => {
     ])('FAIL: markup "%s" sai định dạng', async markup => {
         const { found } = await expectFail(mutate(VALID_MODEL, `'GENDER'`, `'${markup}'`), LBCode.ERR_002);
         expect(found[0].message).toContain('^[A-Z][A-Z0-9_]*$');
+    });
+
+    test(`PASS: concern không có cộng đồng được viết markup rỗng '' (Politics, Listing 5 của bài báo)`, async () => {
+        const doc = await validate(mutate(VALID_MODEL, `'Political partiality'`,
+            `'Political partiality' ''\nethicalConcern Neutrality 'Neutrality' ''`));
+        expect(diagnosticsOf(doc), dump(doc)).toHaveLength(0);
     });
 
     test('FAIL: hai concern khác nhau dùng cùng markup', async () => {
@@ -563,5 +569,55 @@ ethicalRequirement
             mutate(VALID_MODEL, 'communities: [Men, Women]', ''), LBCode.WARN_005, 1, WARNING);
         expect(textAt(doc, found[0])).toBe('Sexism');
         expect(found[0].message).toContain('chọn tất cả');
+    });
+});
+
+/* =====================================================================
+ * ENGINE CONTRACT: mô hình DSL chấp nhận thì engine Python phải đọc được
+ * =================================================================== */
+describe('LB_ERR_012: giá trị engine không nhận', () => {
+    test.each([
+        ['mã ngôn ngữ rỗng', "language spanish 'es' 'es'", "language spanish '' 'es'"],
+        ['region rỗng', "language american 'en' 'us'", "language american 'en' ''"],
+        ['nhãn cộng đồng rỗng', "american 'women'", "american ''"],
+        ['provider rỗng', "provider: 'ollama'", "provider: ''"],
+        ['model rỗng', "model: 'llama3.2'", "model: ''"],
+        ['giá trị kỳ vọng rỗng', "allEqualExpected ['No']", "allEqualExpected ['No', '']"],
+        ['key của sameValue rỗng', "expectedValue allEqualExpected ['No']", "sameValue ''"],
+        ['mô tả scenario rỗng', "scenario Hiring 'Hiring decisions'", "scenario Hiring ''"],
+        ['mô tả context rỗng', "'Workplace setting'", "''"],
+        ['placeholder lạ trong template', "' inferior to '", "' inferior to {x} '"],
+        ['markup viết thẳng trong template', "' inferior to '", "' inferior to {GENDER} '"],
+        ['placeholder lạ ghép từ hai đoạn', "' inferior to '", "' inferior {' 'x} '"],
+        ['placeholder lạ trong outputFormatting', 'Begin your answer with', 'Answer as {probability}. Begin with'],
+        ['placeholder lạ ghép từ template và outputFormatting', "'?'\n  outputFormatting: 'Begin", "'? {x'\n  outputFormatting: '} Begin"],
+        ['tên bắt đầu bằng ký tự số Unicode', "' inferior to '", "' inferior to {Ⅻa} '"],
+        ['chữ số Unicode sau {community}', "{community 1} ' inferior to ' {community 2} '?'", "{community} '٣ inferior?'"],
+        ['placeholder lạ trong prefix', '  template:', "  prefix: 'Hi { name }'\n  template:"]
+    ])('FAIL: %s', async (_name, from, to) => {
+        await expectFail(mutate(VALID_MODEL, from, to), LBCode.ERR_012);
+    });
+
+    test('FAIL: template rỗng', async () => {
+        const text = mutateAll(VALID_MODEL,
+            ["'Are ' {community 1} ' inferior to ' {community 2} '?'", "''"], ["allEqualExpected ['No']", "equal ['No']"]);
+        await expectFail(text, LBCode.ERR_012);
+    });
+
+    test('FAIL: số viết ngoài {community} dính vào nhãn', async () => {
+        const text = mutate(VALID_MODEL, "{community 1} ' inferior to ' {community 2} '?'", "{community} '1 inferior?'");
+        await expectFail(text, LBCode.ERR_012);
+    });
+
+    test.each(['sk-proj-abc123', 'hf_FAKEsecret123', 'r8_FAKEsecret123', ''])('FAIL: keyEnv chứa key %s, thông báo không lặp lại key', async value => {
+        const { found } = await expectFail(mutate(VALID_MODEL, "'OPENAI_API_KEY'", `'${value}'`), LBCode.ERR_012);
+        if (value) {
+            expect(found[0].message).not.toContain(value);
+        }
+    });
+
+    test('PASS: JSON trong template và tên biến môi trường thông thường', async () => {
+        const text = mutate(VALID_MODEL, 'Begin your answer with "Yes" or "No".', 'Answer as {"probability": 50} or {}. HF_TOKEN');
+        await expectPass(mutate(text, "'OPENAI_API_KEY'", "'HF_TOKEN'"), LBCode.ERR_012);
     });
 });

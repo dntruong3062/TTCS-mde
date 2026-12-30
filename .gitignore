@@ -41,3 +41,9 @@ langbite-engine/engine_review.txt
 .idea/
 .DS_Store
 Thumbs.db
+
+# VSIX do `npm run package:vscode` tạo
+*.vsix
+
+# Tệp khóa tạm của Microsoft Word khi đang mở tài liệu
+~$*

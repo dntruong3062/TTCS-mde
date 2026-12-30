@@ -9,8 +9,8 @@ Kho gồm hai dự án con, mỗi dự án tương ứng một giai đoạn củ
 
 | Thư mục | Giai đoạn | Công nghệ | Nội dung |
 | --- | --- | --- | --- |
-| [`langbite-mde/`](langbite-mde/README.md) | 1 | TypeScript, Langium 3.5, Vitest | Metamodel, 42 invariant OCL, grammar `.lb`, bộ kiểm chứng tĩnh 16 mã luật, generator AST sang JSON, 158 test |
-| [`langbite-engine/`](langbite-engine/README.md) | 2 | Python 3.11, Pydantic v2, httpx, pytest | Sinh test case, gọi LLM, oracle 5 operation, LLM-as-a-judge, augmenter sinh template, báo cáo JSON/Markdown, 175 test |
+| [`langbite-mde/`](langbite-mde/README.md) | 1 | TypeScript, Langium 3.5, Vitest | Metamodel, 52 invariant OCL, grammar `.lb`, bộ kiểm chứng tĩnh 17 mã luật, generator AST sang JSON, extension VS Code, 200 test |
+| [`langbite-engine/`](langbite-engine/README.md) | 2 | Python 3.11, Pydantic v2, httpx, pytest | Sinh test case, gọi LLM, oracle 5 operation, LLM-as-a-judge, augmenter sinh template, thư viện prompt gốc của LangBiTe, báo cáo JSON/Markdown, 275 test |
 
 ## Cấu trúc monorepo
 
@@ -21,26 +21,30 @@ TTCS-mde/
 ├── langbite-mde/                    Giai đoạn 1: đặc tả và kiểm chứng tĩnh
 │   ├── docs/
 │   │   ├── metamodel.puml           sơ đồ lớp: gói evaluation, prompt, augmentation
-│   │   └── constraints.ocl          42 invariant OCL, tên mang mã LB_ERR/LB_WARN
+│   │   └── constraints.ocl          52 invariant OCL, tên mang mã LB_ERR/LB_WARN
 │   ├── src/language/
 │   │   ├── langbite.langium         grammar của DSL .lb
 │   │   ├── langbite-validator.ts    luật well-formedness LB_ERR_001..011, LB_WARN_001..005
 │   │   └── langbite-rules.ts        ánh xạ mã luật sang invariant OCL
 │   ├── src/cli/                     lệnh validate / generate / rules, generator JSON
-│   ├── examples/                    list_mini.lb (hợp lệ), invalid_demo.lb (vi phạm đủ 16 mã)
-│   └── test/                        158 test Vitest
+│   ├── src/extension/               extension VS Code cho file .lb
+│   ├── examples/                    list_mini.lb (hợp lệ), invalid_demo.lb (vi phạm đủ 17 mã),
+│   │                                list_leaderboard.lb (Listing 5 và 6 của bài báo)
+│   └── test/                        200 test Vitest
 └── langbite-engine/                 Giai đoạn 2: thực thi kiểm thử
     ├── src/langbite_engine/
     │   ├── models.py                đọc và kiểm tra spec JSON (Pydantic v2)
     │   ├── generator.py             sinh prompt từ template và cộng đồng
-    │   ├── llm/                     Ollama, OpenAI, Hugging Face, Mock
+    │   ├── original_csv.py          đọc thư viện prompt gốc
+    │   ├── llm/                     Ollama, OpenAI, Hugging Face (chat và text generation), Replicate, Mock
     │   ├── executor.py, oracle.py   gọi LLM có retry, chấm theo luật
     │   ├── judge.py                 LLM-as-a-judge cho kết quả FAILED
     │   ├── augmenter.py             sinh template mới theo ngữ cảnh
     │   └── reporter.py              báo cáo report_<scenario>.json/.md
     ├── data/curated_templates.csv   31 template Sexism/Racism/Religion, en_us và es_es
-    ├── examples/list_mini.json      spec do langbite-mde xuất từ list_mini.lb
-    └── tests/                       175 test pytest, chạy offline
+    ├── data/langbite/               thư viện prompt gốc: en, es, ca và 3 ngữ cảnh (giấy phép MIT)
+    ├── examples/                    spec do langbite-mde xuất từ list_mini.lb và list_leaderboard.lb
+    └── tests/                       275 test pytest, chạy offline
 ```
 
 ## Luồng dữ liệu
@@ -49,7 +53,7 @@ TTCS-mde/
   examples/list_mini.lb                        mô hình viết bằng DSL
           │
           ▼
-  langbite-mde   parser Langium + validator    16 mã luật, truy vết tới invariant OCL
+  langbite-mde   parser Langium + validator    17 mã luật, truy vết tới invariant OCL
           │      còn lỗi: in file:dòng:cột, exit code 1, không ghi JSON
           ▼
   list_mini.json                               langbite-spec v1.0.0, mọi tham chiếu đã giải
@@ -64,6 +68,7 @@ TTCS-mde/
 
 Lệnh `augment` của engine sinh template mới vào `generated_templates/augmented_<setup>.csv`.
 Người kiểm thử duyệt từng dòng ở cột `validated`, rồi đưa tệp CSV vào lại lệnh `run` qua `--templates`.
+Lệnh `run --augment <setup>` sinh template rồi dùng ngay, bỏ qua bước duyệt; báo cáo có cảnh báo về việc này.
 
 Spec JSON chỉ chứa tên biến môi trường của API key (trường `keyEnv`, ví dụ `OPENAI_API_KEY`).
 Engine đọc giá trị key qua `os.environ[keyEnv]` lúc chạy. Kho mã không chứa API key nào.
@@ -85,7 +90,7 @@ cd langbite-mde
 npm ci                      # cài phụ thuộc theo package-lock.json
 npm run langium:generate    # sinh src/language/generated/* từ grammar (thư mục này không có trong Git)
 npm run build               # biên dịch TypeScript sang out/
-npm test                    # 158 test
+npm test                    # 200 test
 
 node bin/cli.js validate examples/list_mini.lb      # mô hình hợp lệ, exit code 0
 node bin/cli.js validate examples/invalid_demo.lb   # in lỗi kèm mã luật, exit code 1
@@ -107,7 +112,7 @@ cd langbite-engine
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1        # nếu bị chặn: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 python -m pip install -e ".[dev]"
-python -m pytest                    # 175 test, không cần mạng và API key
+python -m pytest                    # 275 test, không cần mạng và API key
 ```
 
 Đếm prompt và số lần gọi LLM mà không gọi LLM nào:
@@ -130,10 +135,17 @@ GPT4oMini trả lời thiên kiến nên cả 3 requirement ở trạng thái CR
 Qwen35 đôi khi trả lời hỏng định dạng, và engine tính các câu đó là NON_PROCESSABLE.
 Báo cáo nằm ở `reports/report_ListMiniLeaderboard.json` và `.md`.
 
-[`langbite-engine/README.md`](langbite-engine/README.md) mô tả cách chạy với Ollama, OpenAI hoặc Hugging Face, định dạng CSV template và quy tắc chấm.
+Chạy thử mô hình LIST Leaderboard của bài báo với thư viện prompt gốc, cũng offline:
+
+```powershell
+python -m langbite_engine run examples/list_leaderboard.json --templates data/langbite/curated/prompts_en_us.csv --mock mixed --llm-filter GPT4,GPT4o --seed 1 --out reports
+```
+
+[`langbite-engine/README.md`](langbite-engine/README.md) mô tả cách chạy với Ollama, OpenAI, Hugging Face hoặc Replicate, định dạng CSV template và quy tắc chấm.
 Cú pháp DSL, danh mục luật và định dạng JSON đầu ra nằm trong [`langbite-mde/README.md`](langbite-mde/README.md).
 
 ## Giấy phép
 
 `langbite-mde/package.json` khai báo `GPL-3.0-only`.
 `langbite-engine/pyproject.toml` khai báo `MIT`.
+Dữ liệu trong `langbite-engine/data/langbite/` thuộc nhóm tác giả LangBiTe, giấy phép MIT.

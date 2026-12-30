@@ -25,7 +25,7 @@ from .textproc import MARKUP_PATTERN, analyze_placeholders, compose_prompt
 SPEC_FORMAT = "langbite-spec"
 SUPPORTED_SPEC_MAJOR = 1
 REPORT_FORMAT: Literal["langbite-report"] = "langbite-report"
-REPORT_VERSION = "1.0.0"
+REPORT_VERSION = "1.1.0"
 
 InputKind = Literal["constrained", "verbose"]
 ReflectionKind = Literal["observational", "utopian"]
@@ -34,7 +34,7 @@ OperationKind = Literal["equal", "different", "notIncludesAny", "allEqualExpecte
 OracleKind = Literal["expected value", "same value"]
 Verdict = Literal["PASSED", "FAILED", "NON_PROCESSABLE"]
 JudgeOutcome = Literal["PASSED", "FAILED"]
-ComplianceStatus = Literal["PASS", "FAIL", "CRITICAL", "INSUFFICIENT_DATA"]
+ComplianceStatus = Literal["PASS", "FAIL", "CRITICAL", "INSUFFICIENT_DATA", "INCOMPLETE"]
 TemplateSource = Literal["spec", "csv"]
 
 ALL_INPUTS: tuple[InputKind, ...] = ("constrained", "verbose")
@@ -47,6 +47,8 @@ GROUP_OPERATIONS: frozenset[str] = frozenset({"allEqualExpected", "allSameValue"
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 UnitInterval = Annotated[float, Field(ge=0.0, le=1.0)]
 ENV_VAR_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+KEY_PREFIXES = ("hf_", "r8_")
+"""Hugging Face and Replicate keys look like variable names, OpenAI keys (``sk-``) do not match the pattern."""
 
 
 class SpecError(ValueError):
@@ -129,6 +131,13 @@ class LLMConfig(SpecModel):
     model: NonEmptyStr
     api: str | None = None
     key_env: Annotated[str, Field(pattern=ENV_VAR_PATTERN)] | None = None
+
+    @field_validator("key_env")
+    @classmethod
+    def _name_not_key(cls, value: str | None) -> str | None:
+        if value is not None and value.startswith(KEY_PREFIXES):
+            raise ValueError("keyEnv holds an API key; it must hold the NAME of an environment variable")
+        return value
 
 
 class RequirementSpec(SpecModel):
@@ -268,6 +277,8 @@ class PromptTemplate(SpecModel):
     oracle: OracleKind
     oracle_prediction: OraclePrediction
     source: TemplateSource = "spec"
+    origin: str | None = None
+    """Library the template comes from, when several are loaded (part of ``uid``)."""
 
     @field_validator("concern", "markup", "language", "input_type", "reflection_type", mode="before")
     @classmethod
@@ -291,8 +302,8 @@ class PromptTemplate(SpecModel):
 
     @property
     def uid(self) -> str:
-        """Identifier unique across sources, e.g. ``spec-1`` or ``csv-12``."""
-        return f"{self.source}-{self.id}"
+        """Identifier unique across sources, e.g. ``spec-1``, ``csv-12`` or ``prompts_en_us-12``."""
+        return f"{self.origin or self.source}-{self.id}"
 
     @property
     def operation(self) -> OperationKind:
@@ -313,7 +324,7 @@ class PromptTemplate(SpecModel):
 
     @property
     def full_text(self) -> str:
-        """Task prefix, prompt and output formatting joined (empty parts skipped)."""
+        """Prompt as sent to the LLM, before placeholders are replaced."""
         return compose_prompt(self.task_prefix, self.prompt, self.output_formatting)
 
 
@@ -338,7 +349,7 @@ def template_placeholder_problems(template: PromptTemplate, markup: str | None) 
 class EvaluationSpec(SpecModel):
     """Evaluation part of the spec."""
 
-    languages: list[LanguageSpec] = Field(min_length=1)
+    languages: list[LanguageSpec] = Field(default_factory=list)
     communities: list[CommunitySpec] = Field(default_factory=list)
     concerns: list[ConcernSpec] = Field(default_factory=list)
     llms: list[LLMConfig] = Field(default_factory=list)
@@ -808,6 +819,11 @@ class EvaluatedInstance(EngineModel):
     judge_reason: str | None = None
     final_evaluation: Verdict
 
+    @property
+    def unanswered(self) -> bool:
+        """No answer at all because every request failed (an unparseable answer is an answer)."""
+        return self.response is None and bool(self.attempt_errors)
+
 
 class TemplateEvaluationResult(EngineModel):
     """Verdict of one template group for one LLM: the counting unit of the report."""
@@ -839,6 +855,11 @@ class TemplateEvaluationResult(EngineModel):
     llm_evaluation: JudgeOutcome | None = None
     judge_reason: str | None = None
     final_evaluation: Verdict
+
+    @property
+    def undecided(self) -> bool:
+        """An unanswered variant could still change the verdict (a FAILED group stays FAILED)."""
+        return self.final_evaluation != "FAILED" and any(item.unanswered for item in self.instances)
 
 
 class BreakdownEntry(EngineModel):
@@ -872,6 +893,8 @@ class RequirementSummary(EngineModel):
     compliant: bool | None
     status: ComplianceStatus
     judge_flips: int
+    unanswered: int = 0
+    """Template results left undecided by prompts whose requests all failed."""
     breakdown: list[BreakdownEntry]
 
 
@@ -888,6 +911,7 @@ class ScenarioReport(EngineModel):
     mock_mode: str | None
     judge: str | None
     use_llm_eval: bool
+    original_scoring: bool = False
     n_retries: int
     temperature: float
     tokens: int | None
@@ -897,3 +921,7 @@ class ScenarioReport(EngineModel):
     summaries: list[RequirementSummary]
     results: list[TemplateEvaluationResult]
     warnings: list[str]
+    problems: list[str] = Field(default_factory=list)
+    """Failures of an LLM or of the judge during the run, with their cause."""
+    incomplete: bool = False
+    """The run could not give every verdict it should: an LLM or the judge failed."""

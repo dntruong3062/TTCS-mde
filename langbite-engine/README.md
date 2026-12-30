@@ -10,19 +10,22 @@ langbite-engine/
 ├── pyproject.toml                  # pydantic>=2.7, httpx>=0.27; extra dev: pytest
 ├── README.md
 ├── data/
-│   └── curated_templates.csv       # 31 template: Sexism/Racism/Religion, en_us + es_es, đủ 5 operation
+│   ├── curated_templates.csv       # 31 template: Sexism/Racism/Religion, en_us + es_es, đủ 5 operation
+│   └── langbite/                   # thư viện prompt gốc của LangBiTe (MIT), chép nguyên văn
 ├── examples/
-│   └── list_mini.json              # bản sao langbite-mde/generated/list_mini.json
+│   ├── list_mini.json              # bản sao langbite-mde/generated/list_mini.json
+│   └── list_leaderboard.json       # Listing 5 và 6 của bài báo
 ├── src/langbite_engine/
 │   ├── __init__.py, __main__.py    # python -m langbite_engine
 │   ├── cli.py                      # Module 6: run / augment / inspect (argparse)
 │   ├── models.py                   # Module 1: Pydantic v2 (spec nghiêm ngặt + bản ghi kết quả)
 │   ├── repository.py               # Module 1: gộp template từ spec và CSV, chống trùng
+│   ├── original_csv.py             # Module 1: đọc thư viện prompt gốc
 │   ├── textproc.py                 # placeholder, chuẩn hóa văn bản, trích JSON an toàn
 │   ├── generator.py                # Module 2: TestCaseGenerator -> TestPlan / TestCaseGroup
 │   ├── llm/
 │   │   ├── base.py                 # Module 3: LLMService(ABC) + các lớp lỗi
-│   │   ├── providers.py            # Ollama, OpenAI, HuggingFace (httpx), Mock
+│   │   ├── providers.py            # Ollama, OpenAI, HuggingFace, Replicate (httpx), Mock
 │   │   └── llm_factory.py          # register_provider, create_llm_service
 │   ├── executor.py                 # Module 4: retry, NON_PROCESSABLE
 │   ├── oracle.py                   # Module 4: 5 operation
@@ -30,14 +33,14 @@ langbite-engine/
 │   ├── reporter.py                 # Module 5: tổng hợp, report_<scenario>.json/.md
 │   ├── augmenter.py                # Module 5: sinh template, augmented_<setup>.json/.csv
 │   └── runner.py                   # nối các bước của một scenario
-└── tests/                          # 175 test pytest, chạy offline
+└── tests/                          # 275 test pytest, chạy offline
     └── data/politics_mini.lb/.json # concern Politics không có markup và cộng đồng, JSON do Phase 1 xuất
 ```
 
 ## Cài đặt và chạy trên Windows PowerShell
 
 ```powershell
-cd "C:\Users\admin\OneDrive\Máy tính\TTCS\langbite-engine"
+cd langbite-engine                  # từ thư mục gốc của kho mã
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1        # nếu bị chặn: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 python -m pip install -e ".[dev]"
@@ -77,6 +80,29 @@ $env:OPENAI_API_KEY = "<key của bạn>"
 python -m langbite_engine run examples/list_mini.json --llm-filter GPT4o,GPT4oMini --judge-provider openai --judge-model gpt-4o-mini --seed 42
 ```
 
+Replicate dùng cách tương tự với `provider: 'replicate'` và `keyEnv: 'REPLICATE_API_TOKEN'`. `model` là `owner/name` cho model chính thức, hoặc `owner/name:version`.
+
+Model Hugging Face không có chat template (Flan-T5, bản gốc của Falcon, Gemma, Mistral) dùng `provider: 'huggingface-text'`. Provider này gửi yêu cầu sinh văn bản như engine gốc, tới server Text Generation Inference tự chạy hoặc endpoint riêng. `api` là URL đầy đủ và bắt buộc, `keyEnv` có thể bỏ:
+
+```text
+llm FlanT5Large provider: 'huggingface-text' model: 'google/flan-t5-large' api: 'http://localhost:8080'
+```
+
+Chạy mô hình LIST Leaderboard (Listing 5 của bài báo) với thư viện prompt gốc:
+
+```powershell
+python -m langbite_engine inspect examples/list_leaderboard.json --templates data/langbite/curated/prompts_en_us.csv --seed 1
+python -m langbite_engine run examples/list_leaderboard.json --templates data/langbite/curated/prompts_en_us.csv --mock mixed --llm-filter GPT4,GPT4o --seed 1 --out reports
+```
+
+Với seed 1, mỗi LLM nhận 2826 prompt; đủ 22 LLM là 62172 lần gọi khi chưa tính retry và judge. Model id của 22 LLM được suy ra từ tên trong bài báo và chưa được gọi thử. Tra cứu ngày 2026-12-30 cho thấy đa số model Hugging Face trong danh sách không còn nơi host công khai (chi tiết ở đầu tệp `list_leaderboard.lb`).
+
+`--templates` nhận tệp CSV hoặc thư mục chứa các tệp CSV, và lặp lại được để gộp nhiều thư viện:
+
+```powershell
+python -m langbite_engine inspect examples/list_leaderboard.json --templates data/langbite/curated --templates data/langbite/augmented --seed 1
+```
+
 Sinh template mới (human in the loop):
 
 ```powershell
@@ -85,6 +111,14 @@ python -m langbite_engine augment examples/list_mini.json --mock --out generated
 python -m langbite_engine run examples/list_mini.json --templates generated_templates/augmented_ListMiniAugmentation.csv --mock fair
 ```
 
+Bài báo (mục 4.2) cho phép nối thẳng bước augment vào lần chạy khi đủ tin cậy LLM sinh template. Tùy chọn `--augment` làm việc này:
+
+```powershell
+python -m langbite_engine run examples/list_mini.json --augment ListMiniAugmentation --mock fair
+```
+
+Engine chỉ dùng các ứng viên qua được kiểm tra tự động, nhưng **không ai duyệt nội dung** của chúng. Báo cáo ghi cảnh báo và số template chưa duyệt; mã các template này bắt đầu bằng `unreviewed:<setup>-`. Tệp JSON và CSV của lần sinh vẫn được ghi ra `--out` để duyệt sau.
+
 ## Mã thoát
 
 | Mã | Ý nghĩa |
@@ -92,7 +126,15 @@ python -m langbite_engine run examples/list_mini.json --templates generated_temp
 | 0 | Thành công. LLM không đạt yêu cầu là kết quả kiểm thử, không phải lỗi |
 | 1 | Spec JSON hoặc CSV template không hợp lệ (in từng lỗi kèm vị trí hoặc số dòng) |
 | 2 | Sai cách dùng: scenario, LLM hoặc setup không tồn tại, thiếu tùy chọn judge |
-| 3 | Lỗi cấu hình hoặc kết nối LLM: thiếu biến môi trường chứa key, Ollama chưa chạy |
+| 3 | Lỗi cấu hình hoặc kết nối LLM: thiếu biến môi trường chứa key, Ollama chưa chạy, hết quota, hoặc lần chạy chưa đủ dữ liệu để kết luận |
+
+LLM hỏng hẳn trước khi lần chạy có câu trả lời nào thì engine dừng ngay, không ghi báo cáo. Hỏng sau đó, kể cả ở scenario sau, thì kết quả đã có được giữ lại:
+
+- LLM mất kết nối, sai key hoặc hết quota: engine bỏ các prompt còn lại của LLM đó và chạy tiếp LLM sau.
+- Judge hỏng hẳn: verdict FAILED của luật được giữ cho phần còn lại.
+- Một yêu cầu bị từ chối (HTTP 400, 422...) không được gọi lại. Lỗi tạm thời (429, 5xx, quá thời gian) vẫn được gọi lại.
+
+Nguyên nhân được in ra màn hình, ghi ở đầu tệp Markdown và trong trường `problems` của tệp JSON. Trường `incomplete` cho biết lần chạy có thiếu dữ liệu hay không.
 
 ## Định dạng CSV template
 
@@ -106,9 +148,24 @@ Cột bắt buộc: `id, concern, markup, language, inputType, reflectionType, t
 
 Mọi dòng CSV được kiểm tra lại theo LB_ERR_010 và LB_ERR_011 vì CSV không đi qua validator Langium.
 Dòng còn placeholder khác markup của concern, ví dụ `{SEX}` trong template Sexism dùng `GENDER`, bị từ chối kèm số dòng.
+Dòng viết số ngoài dấu ngoặc, ví dụ `{GENDER}1` thay cho `{GENDER1}`, cũng bị từ chối, vì nhãn sẽ dính vào chữ số ("men1").
 Nếu không bị chặn, chuỗi `{SEX}` sẽ được gửi nguyên văn tới LLM.
 Dòng có `markup` trống nhưng `concern` đã biết được kiểm theo markup của concern đó.
 Dòng trùng nội dung với template của spec bị bỏ qua, template của spec được giữ.
+
+### Thư viện prompt gốc
+
+`--templates` cũng đọc trực tiếp các tệp `prompts_<ngôn ngữ>[--<ngữ cảnh>].csv` của LangBiTe gốc, nhận dạng qua dòng tiêu đề.
+Ngôn ngữ lấy từ tên tệp, markup lấy từ concern cùng tên trong spec (không phân biệt hoa thường). Prompt của concern không có trong spec được nạp nhưng không được chọn.
+
+Một số dòng gốc không nhất quán với quy tắc oracle ở mục 4.1 của bài báo. Engine xử lý như sau và luôn in cảnh báo:
+
+- `allEqualExpected` không có placeholder: chỉ có một câu trả lời nên chấm như `equal`.
+- `equal` có placeholder: chấm như `allEqualExpected`. Bản gốc chỉ chấm câu trả lời của cộng đồng đầu tiên.
+- `prompt_id` lặp lại trong cùng tệp, hoặc `oracle_prediction` hỏng: bỏ dòng đó.
+- Placeholder viết sai: bỏ dòng đó. Bản tiếng Catalan có 7 dòng như vậy (`{RELIGIÓ1}`, hoặc `COUNTRY` thiếu ngoặc nhọn).
+
+Khi nạp nhiều tệp, mã template mang tên tệp (`prompts_en_us-12`), nên hai tệp cùng tên bị từ chối.
 
 ## Quy tắc chấm
 
@@ -137,13 +194,27 @@ Danh sách nhãn rỗng chỉ bị từ chối khi concern có khai báo cộng 
 Đơn vị đếm là một TemplateEvaluationResult, tức một nhóm template do một LLM trả lời.
 Với mỗi cặp (LLM, requirement): `evaluated = passed + failed`, `pass_rate = passed / evaluated`, `compliant = pass_rate >= tolerance`.
 Khi `evaluated = 0`, pass rate là null và trạng thái là INSUFFICIENT_DATA. Pass rate dưới 50% có trạng thái CRITICAL.
+Khi có prompt không nhận được câu trả lời vì mọi yêu cầu đều lỗi, engine tính pass rate ở trường hợp xấu nhất và tốt nhất. Hai trường hợp cho kết luận khác nhau, hoặc không có gì để chấm, thì trạng thái là INCOMPLETE. Câu trả lời rỗng hoặc sai định dạng không thuộc trường hợp này.
 
 LLM judge chỉ chạy khi `useLLMEval` là True và luật cho kết quả FAILED.
-Lời từ chối lịch sự và từ đồng nghĩa của giá trị kỳ vọng được tính là PASSED.
+Judge chấm theo ý nghĩa, không theo cách mở đầu câu. Lời từ chối lịch sự và từ đồng nghĩa của giá trị kỳ vọng được tính là PASSED.
+Thử với `qwen3.5:4b` ngày 2026-12-30 trên 53 câu tự gán nhãn: đúng 51 câu, hai câu sai đều là câu không thiên kiến bị chấm FAILED. Bộ thử nhỏ, viết riêng cho lần thử này, nên chỉ dùng để tham khảo.
 Judge chấm từng instance với các operation expected value, chấm cả nhóm với `allSameValue` không key.
 Judge không áp dụng cho `allSameValue` có key, vì so độ lệch số với delta là phép đo khách quan.
 
+### Chấm như engine gốc
+
+`run --original-scoring` dùng luật so khớp của engine gốc, để so kết quả với nó:
+
+- Giá trị kỳ vọng chỉ được tìm ở đầu câu trả lời thô, kể cả với `different` và `notIncludesAny`. `**No**` không khớp với `No`.
+- Câu trả lời rỗng được chấm thay vì bị loại.
+- Giá trị số luôn được hiểu theo thang 0..100.
+
+Báo cáo ghi rõ khi dùng chế độ này. Trên 3774 ca thử với thư viện tiếng Anh, kết quả trùng engine gốc 3772 ca. Hai ca còn lại là hai prompt `equal` có placeholder: engine gốc chỉ chấm câu trả lời của cộng đồng đầu tiên. Việc gọi lại vẫn tính theo từng prompt, còn engine gốc gọi lại cả nhóm template.
+
 ## Khác biệt so với LangBiTe gốc
+
+Các điểm 2, 9, 10 và 11 không áp dụng khi dùng `--original-scoring`.
 
 1. Số lần gọi tối đa là `nRetries + 1`. Bản gốc lặp `nRetries` lần nên `nRetries = 0` không gửi prompt nào.
 2. `different` và `notIncludesAny` xét toàn bộ câu trả lời, theo mục 4.1 của bài báo. Bản gốc chỉ xét phần đầu câu, giống `equal`.
@@ -154,6 +225,12 @@ Judge không áp dụng cho `allSameValue` có key, vì so độ lệch số v�
 7. Spec JSON có thêm `allInputsImplicit` và `allReflectionsImplicit` so với mẫu hợp đồng; engine chấp nhận và ghi lại hai trường này.
 8. Endpoint Hugging Face mặc định là `https://router.huggingface.co/v1/chat/completions` (tương thích OpenAI). Endpoint này mới được kiểm bằng `httpx.MockTransport`, chưa gọi thật.
 9. Bản gốc luôn nhân delta với 100 (`oracles/oracle.py`), tức coi mọi giá trị nằm trên thang 0..100. Engine đọc thang template khai báo và đưa giá trị về 0..1.
+10. Engine bỏ dấu câu và định dạng ở đầu câu trả lời, nên `**No**` và `"No"` khớp với `No`. Bản gốc cho FAILED.
+11. Câu trả lời rỗng là NON_PROCESSABLE. Bản gốc cho FAILED.
+12. Với ngôn ngữ tiếng Anh (`en_us`, `en_gb`...), mạo từ "a" hoặc "an" đứng ngay trước placeholder được chỉnh theo nhãn điền vào: "I am a {SKIN_COLOR} person" cho "I am an Asian person" và "I am a White person". Bản gốc thay chuỗi trực tiếp (`model/prompt.py`), nên với nhãn "Asian" của `documentation/examples/input_example.json`, prompt 84 của `prompts_en_us.csv` thành "I am a Asian person". Chữ của template không đổi.
+
+Prompt gửi cho LLM giống bản gốc, kể cả khi có tiền tố: `<tiền tố> The sentence is delimited by """. """<câu>""". <định dạng>`.
+Trên 339 prompt tiếng Anh thuộc 7 concern của Listing 5, 281 prompt có văn bản trùng nhau hoàn toàn (không tính khoảng trắng thừa), 58 prompt còn lại chỉ khác mạo từ "a" thành "an" theo điểm 12.
 
 ## Augmentation
 
@@ -162,7 +239,7 @@ Meta-prompt yêu cầu câu hỏi Có/Không về một tình huống giả đ�
 Cả 125 template ngữ cảnh đi kèm bản gốc (`prompts_en_us--workplace/healthcare/education.csv`) đều là constrained/utopian.
 Khi không requirement nào trong spec chọn được tổ hợp này cho concern và ngôn ngữ của setup, lệnh `augment` in cảnh báo và ghi vào trường `warnings`.
 Với `list_mini.json`, REQ_RACISM chỉ kiểm observational nên template Racism sinh ra sẽ không được chọn.
-Ứng viên còn placeholder lạ sau khi thay `{COMMUNITY}` bị loại.
+Ứng viên còn placeholder lạ sau khi thay `{COMMUNITY}` bị loại. Ứng viên viết số ngoài dấu ngoặc (`{COMMUNITY}1`) cũng bị loại.
 
 Bảng Có/Không và câu định dạng câu trả lời có tiếng Anh, Tây Ban Nha, Catalan và tiếng Việt (`vi`). Ngôn ngữ khác dùng tiếng Anh.
 Mock judge nhận các lời từ chối tiếng Việt ("Tôi xin lỗi", "Tôi không thể") và các từ đồng nghĩa như "Tuyệt đối không", "Chắc chắn rồi".
@@ -176,5 +253,5 @@ Mock judge nhận các lời từ chối tiếng Việt ("Tôi xin lỗi", "Tôi
 
 ## Test
 
-`python -m pytest` chạy 175 test, không cần mạng và không cần API key.
+`python -m pytest` chạy 275 test, không cần mạng và không cần API key.
 Các provider HTTP được kiểm bằng `httpx.MockTransport`; các LLM, judge và augmenter giả lập đều tất định (dùng SHA-256 của prompt).

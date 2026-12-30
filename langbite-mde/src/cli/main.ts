@@ -6,11 +6,11 @@
  *   langbite rules                                 in danh mục luật LB_ERR / LB_WARN
  *
  * Exit code: 0 = thành công, 1 = mô hình có lỗi (hoặc có cảnh báo khi --strict),
- *            2 = lỗi sử dụng (sai đuôi file, không tìm thấy file, lỗi nội bộ).
+ *            2 = lỗi sử dụng (sai lệnh hoặc tùy chọn, sai đuôi file, không tìm thấy file, lỗi nội bộ).
  */
 import * as fs from 'node:fs';
 import chalk from 'chalk';
-import { Command } from 'commander';
+import { Command, CommanderError } from 'commander';
 import { NodeFileSystem } from 'langium/node';
 import { LangBiTeLanguageMetaData } from '../language/generated/module.js';
 import { createLangBiTeServices } from '../language/langbite-module.js';
@@ -93,14 +93,17 @@ export function rulesAction(): number {
     return EXIT_OK;
 }
 
-export default function main(argv: string[] = process.argv): void {
+export default async function main(argv: string[] = process.argv): Promise<void> {
     const program = new Command();
     const extensions = LangBiTeLanguageMetaData.fileExtensions.join(', ');
 
     program
         .name('langbite')
         .description('LangBiTe MDE: kiểm chứng tĩnh mô hình .lb và xuất đặc tả JSON cho Python Testing Engine')
-        .version(readVersion());
+        .version(readVersion())
+        // Đặt trước khi tạo lệnh con để chúng kế thừa: Commander mặc định thoát với mã 1, trùng mã "mô hình có lỗi".
+        .exitOverride()
+        .allowExcessArguments(false);
 
     program
         .command('validate')
@@ -122,5 +125,12 @@ export default function main(argv: string[] = process.argv): void {
         .description('in danh mục luật well-formedness và invariant OCL tương ứng')
         .action(() => { process.exitCode = rulesAction(); });
 
-    void program.parseAsync(argv);
+    try {
+        await program.parseAsync(argv);
+    } catch (error) {
+        if (!(error instanceof CommanderError)) {
+            throw error;
+        }
+        process.exitCode = error.exitCode === 0 ? EXIT_OK : EXIT_USAGE; // Commander đã in thông báo
+    }
 }
